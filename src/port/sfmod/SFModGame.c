@@ -142,7 +142,10 @@ static s32 sEndedMode = -1; // mode of the playthrough that ended when the menu 
 static void SFModGame_GauntletResult(const char* what);
 static bool sReturnToSetup = false;
 
+static void SFModGame_MenuAudioSetup(void);
+
 void SFModGame_OnMenuEntered(void) {
+    SFModGame_MenuAudioSetup();
     // back in the main menu: the playthrough is over
     sEndedMode = gSFRun.active ? gSFRun.mode : -1;
     if (gSFRun.active && (gSFRun.mode == SFGAME_GAUNTLET) && (gLastGameState == GSTATE_ENDING)) {
@@ -1249,12 +1252,15 @@ void SFModGame_StoryTargets(void* actorPtr) {
     s32 i;
 
     if (!gSFRun.active || gVersusMode || (level <= 1) || (gLevelMode != LEVELMODE_ALL_RANGE) ||
-        (gCurrentLevel == LEVEL_TRAINING) || (gCurrentLevel == LEVEL_SECTOR_Z) || (gCurrentLevel == LEVEL_KATINA)) {
+        (gCurrentLevel == LEVEL_TRAINING) || (gCurrentLevel == LEVEL_KATINA)) {
         return;
     }
     if ((a->aiType < AI360_FALCO) || (a->aiType > AI360_ANDREW) || ((a - gActors) != a->aiType) ||
         ((a->state != SF360_STATE_CHASE) && (a->state != SF360_STATE_ROAM))) {
         return;
+    }
+    if ((gCurrentLevel == LEVEL_SECTOR_Z) && SFModGame_IsAlly(a->aiType)) {
+        return; // Sector Z: the team keeps the level's script (the missiles), Star Wolf (Hard) picks its targets
     }
     if ((gActors[0].state != SF360_STATE_CHASE) || !SFModGame_FoxFlies()) {
         return; // events, cutscenes
@@ -1293,16 +1299,41 @@ void SFModGame_StoryTargets(void* actorPtr) {
     } else if (SFModGame_RandF() >= sTargetInitiative[level]) {
         return;
     }
+    if ((best == AI360_FOX) && gPlayer[0].somersault) {
+        return; // not while Fox loops (it would fall for it again at once: the original gives up for 10 s)
+    }
     if (sStoryAIDebug) {
         printf("[SFGame] %d now fights %d (score %.1f, had %d in state %d)\n", a->aiType, best, bestScore, a->aiIndex,
                a->state);
         fflush(stdout);
+    }
+    if (best != a->aiIndex) {
+        a->iwork[4] = 0; // (frames on the target's tail)
     }
     a->aiIndex = best;
     a->state = SF360_STATE_CHASE;
     a->iwork[2] = AI360_FOX;
     a->counter_04E = 0;
     sTargetSince[a->aiType] = gGameFrameCount;
+}
+
+// Wolf's "What the heck?!" when Fox shakes him off with a loop: once a loop (a loop takes less than 3 s)
+static s32 sHeckFrame = -1000;
+
+bool SFModGame_OncePerSomersault(void) {
+    if ((u32) (gGameFrameCount - sHeckFrame) < 90) {
+        if (sStoryAIDebug) {
+            printf("[SFGame] frame %d: Wolf: \"What the heck\" left out\n", gGameFrameCount);
+            fflush(stdout);
+        }
+        return false;
+    }
+    sHeckFrame = gGameFrameCount;
+    if (sStoryAIDebug) {
+        printf("[SFGame] frame %d: Wolf: \"What the heck\"\n", gGameFrameCount);
+        fflush(stdout);
+    }
+    return true;
 }
 
 // Medium and Hard: the team takes less damage (better pilots dodge more, also in the scripted scenes of the
@@ -1578,9 +1609,26 @@ extern void Map_LevelStart_AudioSpecSetup(LevelId level);
 extern void Audio_RestoreVolumeSettings(u8 audioType);
 
 static bool sLevelAudioPending = false;
+static bool sMenuAudioPending = false;
 
 void SFModGame_OnSoundsFadedOut(void) {
     sLevelAudioPending = (gGameState == GSTATE_PLAY) && !gVersusMode;
+    // the main menu sets the audio spec of the menus, which brings nothing back when it is already set: after the
+    // ranking and the invoice at the end of a playthrough (or after a game over) the game restarts, and without the
+    // title screen (its own audio spec) it goes straight back into the menu
+    sMenuAudioPending = (gGameState == GSTATE_MENU);
+}
+
+static void SFModGame_MenuAudioSetup(void) {
+    if (!sMenuAudioPending) {
+        return;
+    }
+    sMenuAudioPending = false;
+    SEQCMD_SET_SEQPLAYER_VOLUME(SEQ_PLAYER_SFX, 0, 127);
+    SEQCMD_SET_SEQPLAYER_VOLUME(SEQ_PLAYER_VOICE, 0, 127);
+    Audio_RestoreVolumeSettings(AUDIO_TYPE_MUSIC);
+    printf("[SFGame] menu: audio volumes restored\n");
+    fflush(stdout);
 }
 
 void SFModGame_LevelAudioSetup(void) {

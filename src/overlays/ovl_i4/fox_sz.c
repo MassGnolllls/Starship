@@ -6,6 +6,7 @@
 
 #include "global.h"
 #include "assets/ast_sector_z.h"
+#include "port/sfmod/SFModBoss.h" // @mod
 
 #define MISSILE_TARGET_X (4)
 #define MISSILE_TARGET_Y (5)
@@ -190,11 +191,16 @@ void SectorZ_Missile_Update(ActorAllRange* this) {
     }
 
     // Level complete trigger check
-    if (((fabsf(this->fwork[MISSILE_TARGET_Z] - this->obj.pos.z) < 2000.0f) &&
-         (((gPlayer[0].cam.eye.z < 0.0f) || (D_edisplay_801615D0.y < 0.0f)) ||
+    // @mod: difficulty: the mod sends missiles from any side - distances along each one's way in (the original: z)
+    if (((fabsf(SFModBoss_SzAlongWay(this, this->fwork[MISSILE_TARGET_X] - this->obj.pos.x,
+                                     this->fwork[MISSILE_TARGET_Z] - this->obj.pos.z)) < 2000.0f) &&
+         (((SFModBoss_SzAlongWay(this, gPlayer[0].cam.eye.x - gBosses[SZ_GREAT_FOX].obj.pos.x,
+                                 gPlayer[0].cam.eye.z - gBosses[SZ_GREAT_FOX].obj.pos.z) +
+            gBosses[SZ_GREAT_FOX].obj.pos.z < 0.0f) || (D_edisplay_801615D0.y < 0.0f)) ||
           bugFixCond)) &&
         (((gPlayer[0].state == PLAYERSTATE_ACTIVE) || bugFixCond) ||
          (gPlayer[0].state == PLAYERSTATE_U_TURN))) {
+        SFModBoss_SzHitBy(this); // @mod: the scene's camera on its side
         gPlayer[0].state = PLAYERSTATE_LEVEL_COMPLETE;
         gPlayer[0].csState = 100;
         gActors[SZ_GREAT_FOX].state = -31072;
@@ -1221,6 +1227,7 @@ void SectorZ_LevelComplete(Player* player) {
             gCsCamEyeX = greatFox->obj.pos.x;
             gCsCamEyeY = greatFox->obj.pos.y;
             gCsCamEyeZ = greatFox->obj.pos.z + 4000.0f;
+            SFModBoss_SzHitCamera(&gCsCamEyeX, &gCsCamEyeZ); // @mod: on the side the missile comes from
 
             gCsCamAtX = greatFox->obj.pos.x;
             gCsCamAtY = greatFox->obj.pos.y;

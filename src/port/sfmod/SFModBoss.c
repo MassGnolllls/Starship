@@ -8,6 +8,7 @@
 #include "assets/ast_enmy_planet.h"
 #include "assets/ast_enmy_space.h"
 #include "assets/ast_sector_y.h"
+#include "assets/ast_radio.h"
 
 /*
  * Medium and Hard: the rules of the single bosses and missions (the user's spreadsheet). Easy is the original.
@@ -597,6 +598,11 @@ void SFModBoss_SpyborgEyeSpread(void) {
             SFModGame_TurnShot(e, SFModBoss_RandCentered(2.0f * spread), SFModBoss_RandCentered(1.5f * spread));
         }
     }
+}
+
+// Slippy comes to the fight (and is knocked out to Titania) 50% (Hard 100%) later
+int32_t SFModBoss_SpyborgSlippyTime(int32_t frames) {
+    return SFModBoss_On() ? (int32_t) (frames * SFModBoss_Pick(1.0f, 1.5f, 2.0f)) : frames;
 }
 
 bool SFModBoss_SpyborgNoTaunt(void) {
@@ -1255,8 +1261,8 @@ static void SFModBoss_ZonessUpdate(void) {
  *  (originally only in the last round)
  *  the energy balls turn 50% (Hard 75%) faster for a second after a hit; the rainbow laser lasts 50% (Hard 100%)
  *  longer
- *  Hard: in the energy ball phase every hit that misses the balls charges a counter attack like Meteo's boss
- *  (8 hits: three energy shots at Fox)
+ *  Hard: while the energy balls can be shot, every hit that misses them charges a counter attack like Meteo's boss
+ *  (8 hits: three energy shots at Fox); when the balls are gone, the charge is gone too
  * ------------------------------------------------------------------------------------------------ */
 
 // fox_me.c
@@ -1341,6 +1347,25 @@ static void SFModBoss_Area6Update(void) {
     }
     if (sGorgonBoost > 0) {
         sGorgonBoost--;
+    }
+    if ((SFModBoss_TestPhase() == 2) && (sGorgonCharge >= 64) && (b->swork[25] != 0) && (b->fwork[0] > 5.0f)) {
+        s32 ball;
+
+        // tests only: hits on the energy balls that are still up
+        for (ball = 0; ball < 3; ball++) {
+            if (b->swork[15 + ball] != 0) {
+                b->dmgType = DMG_BEAM;
+                b->dmgPart = 4 + ball;
+                b->damage = 20;
+                break;
+            }
+        }
+    }
+    if ((sGorgonCharge != 0) && (b->swork[15] == 0) && (b->swork[16] == 0) && (b->swork[17] == 0)) {
+        // all the energy balls are down: the counter attack is off until the next ones
+        sGorgonCharge = sGorgonPitch = 0;
+        Audio_KillSfxBySource(sGorgonSfx);
+        SFModBoss_Log("Area 6: balls down, charge cleared");
     }
     if (sBossDebug && ((gGameFrameCount % 30) == 0)) {
         s32 fighters = 0;
@@ -1703,25 +1728,30 @@ static void SFModBoss_Venom2Update(void) {
  *  Fortuna, Bolse: the regular enemies have twice the health; Hard twice as many of them (each one the level
  *  sends out gets a twin, in slots the level doesn't use)
  *  Katina: Hard the mothership sends out two enemies from each open hatch
- *  Sector Z: every missile comes from a random side (turned around the Great Fox). Hard: a tough fighter (Star
- *  Wolf's stats, black on the radar) comes with every missile; it stays around the missile and goes for whoever
- *  hits it (or comes close to it)
- *  Bolse: Hard every 2 minutes a tough fighter comes and guards the base the same way (Star Wolf always comes,
- *  SFModGame_StarWolfAlways)
+ *  Sector Z: every missile comes from a random side (turned around the Great Fox; the level's checks of how close
+ *  a missile is go along its way in). Hard: Star Wolf comes with the first missile, with their lines from Fortuna
+ *  Bolse: Hard every 2 minutes a tough fighter (Star Wolf's stats, black on the radar) comes and guards the base:
+ *  it circles it and goes for whoever comes close to it (Star Wolf always comes, SFModGame_StarWolfAlways)
  * ------------------------------------------------------------------------------------------------ */
+
+// fox_360.c
+extern void ActorAllRange_SpawnStarWolf(void);
 
 #define SF_TWIN_MARK 0x7477u     // iwork[22] of an enemy's twin
 #define SF_SIDE_DONE 0x5A31u     // iwork[22] of a Sector Z missile (and its escorts) sent from its side
-#define SF_GUARD_CENTER 1000u    // iwork[21] of a fighter guarding Bolse's base (a missile: its slot + 1)
+#define SF_GUARD_CENTER 1000u    // iwork[21] of a fighter guarding Bolse's base
 #define SF_SZ_MISSILE_FIRST 10   // Sector Z's missiles: actors 10-12, the first one's escorts 13-16
 #define SF_SZ_MISSILES 3
 
 static const s8 sFoTwinSlots[] = { 30, 31, 32, 33, 34, 35, 36, 37, 38, 39 }; // (10-19 the level's, 20-27 radars)
 static const s8 sBoTwinSlots[] = { 25, 26, 27, 28, 29, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59 }; // (30-47 base)
 
-static s16 sSzMissileHealth[SF_SZ_MISSILES]; // the missiles' health a frame ago (who hit them)
-static f32 sSzMissileAngle[SF_SZ_MISSILES];  // how far each was turned around the Great Fox
-static s32 sSzMissileTime[SF_SZ_MISSILES];   // its flight time a frame ago (iwork[9])
+static f32 sSzMissileAngle[SF_SZ_MISSILES]; // how far each was turned around the Great Fox
+static s32 sSzMissileTime[SF_SZ_MISSILES];  // its flight time a frame ago (iwork[9])
+static f32 sSzHitAngle;                     // the missile that set off the Great Fox's scene: its angle
+static bool sSzHitTurned;
+static s32 sSzWolfTimer;   // frames since Star Wolf came (Hard), 0: not yet
+static bool sSzRobLater;   // ROB's lines after the first missile's scene come later (Star Wolf talks first)
 static s32 sBoGuardTimer;
 static s32 sBoPrevState = -1;
 
@@ -1791,6 +1821,31 @@ void SFModBoss_TwinEnemy(void* actorPtr, int32_t cap) {
     }
 }
 
+// Fortuna: the bomb's countdown (from frame 7000 of the mission, 1:04.99 in the original, 33 frames a displayed
+// second; the base blows up 2 s after it ran out) is 50% (Hard 100%) longer; everything after its start comes that
+// much later
+int32_t SFModBoss_FoBombDelay(void) {
+    if (!SFModBoss_On()) {
+        return 0;
+    }
+    return SFModGame_Hard() ? 65 * 33 : (65 * 33 + 1) / 2;
+}
+
+void SFModBoss_FoBombCountdown(int32_t* countdown) {
+    if (!SFModBoss_On()) {
+        return;
+    }
+    if (SFModGame_Hard()) {
+        countdown[0] = 2; // 2:09.99
+        countdown[1] = 9;
+        countdown[2] = 99;
+    } else {
+        countdown[0] = 1; // 1:37.49
+        countdown[1] = 37;
+        countdown[2] = 49;
+    }
+}
+
 int32_t SFModBoss_KatinaHatchEnemies(void) {
     return (SFModBoss_On() && SFModGame_Hard()) ? 2 : 1;
 }
@@ -1828,39 +1883,16 @@ static s32 SFModBoss_IntruderNear(Vec3f* p, f32 range) {
     return who;
 }
 
-// a tough fighter guarding a Sector Z missile or Bolse's base: circles it, goes for whoever hits it or comes
-// close, and doesn't follow anybody far from it
+// a tough fighter guarding Bolse's base: circles it, goes for whoever comes close, and doesn't follow anybody far
+// from it
 static void SFModBoss_GuardFighter(Actor* a) {
-    u32 g = (u32) a->iwork[21];
     s32 attacker = -1;
     Vec3f p;
 
-    if (g == SF_GUARD_CENTER) {
-        p.x = gBosses[0].obj.pos.x;
-        p.y = gBosses[0].obj.pos.y + 800.0f;
-        p.z = gBosses[0].obj.pos.z;
-    } else {
-        s32 slot = (s32) g - 1;
-        Actor* m = &gActors[CLAMP(slot, 0, SFFIGHTER_SLOTS - 1)];
-
-        if ((slot < SF_SZ_MISSILE_FIRST) || (slot >= SF_SZ_MISSILE_FIRST + SF_SZ_MISSILES) ||
-            (m->obj.status != OBJ_ACTIVE) || (m->obj.id != OBJ_ACTOR_ALLRANGE) || (m->aiType != AI360_MISSILE)) {
-            // its missile is gone: from now on a tough fighter like any other
-            a->iwork[21] = 0;
-            a->aiIndex = SFModBoss_FighterTarget(SFModBoss_Rand() % 8);
-            a->state = SF360_STATE_CHASE;
-            a->iwork[2] = AI360_FOX;
-            return;
-        }
-        p = m->obj.pos;
-        // hit since the last frame: by whom (dmgSource is the shooter's slot + 1)
-        if ((m->health < sSzMissileHealth[slot - SF_SZ_MISSILE_FIRST]) && (m->dmgSource >= 1) &&
-            (m->dmgSource <= AI360_BILL + 1)) {
-            attacker = m->dmgSource - 1;
-        }
-        sSzMissileHealth[slot - SF_SZ_MISSILE_FIRST] = m->health;
-    }
-    if ((attacker < 0) && (a->iwork[20] == 0)) {
+    p.x = gBosses[0].obj.pos.x;
+    p.y = gBosses[0].obj.pos.y + 800.0f;
+    p.z = gBosses[0].obj.pos.z;
+    if (a->iwork[20] == 0) {
         attacker = SFModBoss_IntruderNear(&p, 3500.0f);
     }
     if ((attacker >= 0) && SFModBoss_TargetFlies(attacker)) {
@@ -1915,6 +1947,107 @@ static void SFModBoss_TurnAround(Vec3f* pos, Vec3f* c, f32 cs, f32 sn) {
     pos->z = c->z - x * sn + z * cs;
 }
 
+float SFModBoss_SzAlongWay(void* actorPtr, float dx, float dz) {
+    Actor* a = (Actor*) actorPtr;
+    s32 slot = (s32) (a - gActors);
+    f32 angle;
+
+    if (!SFModBoss_On() || (slot < SF_SZ_MISSILE_FIRST) || (slot >= SF_SZ_MISSILE_FIRST + SF_SZ_MISSILES) ||
+        (a->iwork[22] != SF_SIDE_DONE)) {
+        return dz;
+    }
+    // turned back by its angle: its way in runs along z again
+    angle = sSzMissileAngle[slot - SF_SZ_MISSILE_FIRST] * M_DTOR;
+    return dx * sinf(angle) + dz * cosf(angle);
+}
+
+void SFModBoss_SzHitBy(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    s32 slot = (s32) (a - gActors);
+
+    sSzHitTurned = SFModBoss_On() && (slot >= SF_SZ_MISSILE_FIRST) &&
+                   (slot < SF_SZ_MISSILE_FIRST + SF_SZ_MISSILES) && (a->iwork[22] == SF_SIDE_DONE);
+    sSzHitAngle = sSzHitTurned ? sSzMissileAngle[slot - SF_SZ_MISSILE_FIRST] : 0.0f;
+    if (sBossDebug) {
+        printf("[SFBoss] frame %d: Sector Z: missile %d sets off the Great Fox's scene at %.0f from it\n",
+               gGameFrameCount, slot,
+               sqrtf(SQ(a->obj.pos.x - gBosses[0].obj.pos.x) + SQ(a->obj.pos.z - gBosses[0].obj.pos.z)));
+        fflush(stdout);
+    }
+}
+
+void SFModBoss_SzHitCamera(float* eyeX, float* eyeZ) {
+    Vec3f eye;
+
+    if (!sSzHitTurned) {
+        return;
+    }
+    eye.x = *eyeX;
+    eye.y = 0.0f;
+    eye.z = *eyeZ;
+    SFModBoss_TurnAround(&eye, &gBosses[0].obj.pos, cosf(sSzHitAngle * M_DTOR), sinf(sSzHitAngle * M_DTOR));
+    *eyeX = eye.x;
+    *eyeZ = eye.z;
+}
+
+// Star Wolf in Sector Z (Hard): their lines from Fortuna (during the first missile's scene, ROB's lines after it come
+// later), gone when the mission is over
+static void SFModBoss_SzStarWolf(void) {
+    s32 i;
+
+    if (sSzWolfTimer == 0) {
+        return;
+    }
+    if ((gActors[0].state == 6) || (gPlayer[0].state == PLAYERSTATE_LEVEL_COMPLETE) ||
+        (gPlayer[0].state == PLAYERSTATE_DOWN)) {
+        for (i = AI360_WOLF; i <= AI360_ANDREW; i++) {
+            if ((gActors[i].obj.status != OBJ_FREE) && (gActors[i].obj.id == OBJ_ACTOR_ALLRANGE) &&
+                (gActors[i].aiType == i)) {
+                Object_Kill(&gActors[i].obj, gActors[i].sfxSource);
+            }
+        }
+        sSzWolfTimer = 0;
+        return;
+    }
+    if (!sSzRobLater && (gActors[0].state == 2) && (gActors[0].timer_0BE == 550)) {
+        // the first missile's scene just ended: ROB's three lines after Star Wolf's (still before the missile's
+        // "Distance 50", 600 frames after the scene)
+        gActors[0].timer_0BE += 150;
+        sSzRobLater = true;
+    }
+    switch (sSzWolfTimer++) {
+        case 20:
+            if (gStarWolfTeamAlive[0] != 0) {
+                Radio_PlayMessage(gMsg_ID_9250, RCID_WOLF); // Can't let you do that, Star Fox!
+            }
+            break;
+        case 120:
+            if (gStarWolfTeamAlive[1] != 0) {
+                Radio_PlayMessage(gMsg_ID_9260, RCID_LEON); // Andross has ordered us to take you down.
+            }
+            break;
+        case 220:
+            if (gStarWolfTeamAlive[2] != 0) {
+                // Peppy! Long time no see! / We're gettin' paid a lot of cash for this.
+                Radio_PlayMessage((gTeamShields[TEAM_ID_PEPPY] > 0) ? gMsg_ID_9275 : gMsg_ID_9270, RCID_PIGMA);
+            }
+            break;
+        case 340:
+            if (gStarWolfTeamAlive[3] != 0) {
+                Radio_PlayMessage(gMsg_ID_9280, RCID_ANDREW); // Andross' enemy is my enemy.
+            }
+            break;
+        default:
+            return;
+    }
+    if (sBossDebug) {
+        printf("[SFBoss] frame %d: Sector Z: Star Wolf line at %d, radio message %d (team shields %d %d %d)\n",
+               gGameFrameCount, sSzWolfTimer - 1, gRadioMsgId, gTeamShields[TEAM_ID_FALCO],
+               gTeamShields[TEAM_ID_SLIPPY], gTeamShields[TEAM_ID_PEPPY]);
+        fflush(stdout);
+    }
+}
+
 static void SFModBoss_SectorZUpdate(void) {
     Vec3f* gf = &gBosses[0].obj.pos; // the Great Fox (the missiles' target)
     s32 i;
@@ -1933,8 +2066,9 @@ static void SFModBoss_SectorZUpdate(void) {
         if (m->iwork[22] == SF_SIDE_DONE) {
             s32 k2 = i - SF_SZ_MISSILE_FIRST;
 
-            if ((SFModBoss_TestPhase() == 2) && (m->iwork[9] > 300) && (m->dmgType == DMG_NONE)) {
-                // tests only: Fox shoots the missile down after 10 s
+            if ((m->iwork[9] > 300) && (m->dmgType == DMG_NONE) &&
+                ((SFModBoss_TestPhase() == 2) || ((SFModBoss_TestPhase() == 3) && (gAllRangeEventTimer < 3900)))) {
+                // tests only: Fox shoots the missile down after 10 s (3: only the first wave's)
                 m->dmgType = DMG_BEAM;
                 m->damage = 1000;
                 m->dmgSource = AI360_FOX + 1;
@@ -1956,7 +2090,6 @@ static void SFModBoss_SectorZUpdate(void) {
         }
         // a new missile: from a random side, the same distance away
         m->iwork[22] = SF_SIDE_DONE;
-        sSzMissileHealth[i - SF_SZ_MISSILE_FIRST] = m->health;
         sSzMissileTime[i - SF_SZ_MISSILE_FIRST] = (s32) m->iwork[9];
         before = m->obj.pos;
         angle = SFModBoss_RandF() * 360.0f;
@@ -1985,20 +2118,18 @@ static void SFModBoss_SectorZUpdate(void) {
                    gGameFrameCount, i, m->obj.pos.x, m->obj.pos.y, m->obj.pos.z, angle, m->rot_0F4.y);
             fflush(stdout);
         }
-        if (SFModGame_Hard()) {
-            // Hard: a tough fighter with it
-            f32 h = m->rot_0F4.y * M_DTOR;
-            Actor* f = SFModBoss_SpawnFighter(SFFIGHTER_TOUGH, m->obj.pos.x + cosf(h) * 800.0f, m->obj.pos.y + 300.0f,
-                                              m->obj.pos.z - sinf(h) * 800.0f, m->rot_0F4.y, -1);
-
-            if (f != NULL) {
-                f->iwork[21] = (u32) (i + 1);
-                f->state = SF360_STATE_ROAM;
-                f->aiIndex = -1;
-                SFModBoss_Log("Sector Z: a tough fighter guards the missile");
+        if ((i == SF_SZ_MISSILE_FIRST) && (gActors[0].state == 10) && SFModGame_Hard() && (sSzWolfTimer == 0)) {
+            // Hard: Star Wolf comes with the first missile (all four, whoever was shot down before)
+            for (k = 0; k < 4; k++) {
+                gStarWolfTeamAlive[k] = true;
             }
+            ActorAllRange_SpawnStarWolf();
+            sSzWolfTimer = 1;
+            sSzRobLater = false;
+            SFModBoss_Log("Sector Z: Star Wolf comes");
         }
     }
+    SFModBoss_SzStarWolf();
 }
 
 static void SFModBoss_BolseUpdate(void) {
@@ -2754,6 +2885,8 @@ void SFModBoss_OnNewActor(void* actorPtr) {
         // an all-range mission starts (again)
         sBoGuardTimer = 0;
         sBoPrevState = -1;
+        sSzWolfTimer = 0;
+        sSzHitTurned = false;
     }
     if (!SFModBoss_On() || (a->obj.id != OBJ_ACTOR_ALLRANGE) ||
         ((gCurrentLevel != LEVEL_FORTUNA) && (gCurrentLevel != LEVEL_BOLSE))) {
@@ -2843,6 +2976,17 @@ void SFModBoss_Update(void) {
             SFModBoss_AllRangeDebug();
             break;
         case LEVEL_FORTUNA:
+            if ((SFModBoss_TestPhase() == 2) && (gActors[0].state == 2) && (gAllRangeEventTimer > 300) &&
+                (gAllRangeEventTimer < 6900)) {
+                gAllRangeEventTimer = 6900; // tests only: the bomb soon
+            }
+            if (sBossDebug && (gShowAllRangeCountdown != 0) && ((gGameFrameCount % 150) == 0)) {
+                printf("[SFBoss] Fortuna: event timer %d, countdown %d:%02d.%02d\n", gAllRangeEventTimer,
+                       gAllRangeCountdown[0], gAllRangeCountdown[1], gAllRangeCountdown[2]);
+                fflush(stdout);
+            }
+            SFModBoss_AllRangeDebug();
+            break;
         case LEVEL_KATINA:
             SFModBoss_AllRangeDebug();
             break;

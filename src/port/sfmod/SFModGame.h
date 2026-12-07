@@ -124,6 +124,7 @@ bool SFModGame_ActorHasTwinLaser(void* actor);
 void SFModGame_TeamBossHold(void* actor);
 // all-range dogfights: the team and Star Wolf pick whom to fight (Medium and Hard)
 void SFModGame_StoryTargets(void* actor);
+bool SFModGame_OncePerSomersault(void);
 // damage the team takes (Medium and Hard: less, like better pilots)
 int32_t SFModGame_ScaleTeamDamage(int32_t damage);
 // new AI for a chasing all-range actor: true when it flies this actor (fire 0/1, move SFAIActorMove)

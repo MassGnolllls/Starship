@@ -968,7 +968,8 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
                 this->animFrame = 0;
                 this->fwork[0] = 0.0f;
 
-                if ((gBossFrameCount < 2200) || (gTeamShields[TEAM_ID_SLIPPY] <= 0)) {
+                // @mod: difficulty: Slippy comes 50% (Hard 100%) later
+                if ((gBossFrameCount < SFModBoss_SpyborgSlippyTime(2200)) || (gTeamShields[TEAM_ID_SLIPPY] <= 0)) {
                     if (this->health > 150) {
                         this->state = 8;
                         if (SFModBoss_SpyborgNoTaunt()) { // @mod: Medium/Hard - straight to the next attack
@@ -1032,7 +1033,7 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
                 this->obj.rot.y = 0.0f;
                 this->animFrame = 0;
                 this->fwork[0] = 0.0f;
-                if ((gBossFrameCount < 2200) || (gTeamShields[TEAM_ID_SLIPPY] <= 0)) {
+                if ((gBossFrameCount < SFModBoss_SpyborgSlippyTime(2200)) || (gTeamShields[TEAM_ID_SLIPPY] <= 0)) {
                     this->state = 9;
                 } else {
                     this->state = 85;

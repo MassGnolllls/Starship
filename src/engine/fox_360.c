@@ -1588,7 +1588,7 @@ void ActorAllRange_Update(ActorAllRange* this) {
                             this->state = STATE360_3;
                             this->counter_04E = 300;
                             this->timer_0BC = 160;
-                            if (this->aiType == AI360_WOLF) {
+                            if ((this->aiType == AI360_WOLF) && SFModGame_OncePerSomersault()) { // @mod: once a loop
                                 ActorAllRange_PlayMessage(gMsg_ID_9369, RCID_WOLF);
                             }
                             break;

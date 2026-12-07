@@ -525,9 +525,11 @@ void Area6_A6Gorgon_Update(A6Gorgon* this) {
     Matrix_RotateZ(gCalcMatrix, this->obj.rot.z * M_DTOR, MTXF_APPLY);
 
     if ((this->dmgType != DMG_NONE) && (this->health > 0)) {
-        // @mod: difficulty: Hard - in the energy ball phase hits that miss the balls charge a counter attack
+        // @mod: difficulty: Hard - while the energy balls can be shot, hits that miss them charge a counter attack
         SFModBoss_GorgonHit(this, (this->swork[A6_SWK_25] != 0) && (this->fwork[A6_FWK_0] > 5.0f) &&
-                                      (D_i3_801C2250[A6_BSS_0] == 0));
+                                      (D_i3_801C2250[A6_BSS_0] == 0) &&
+                                      ((this->swork[A6_SWK_15] != 0) || (this->swork[A6_SWK_16] != 0) ||
+                                       (this->swork[A6_SWK_17] != 0)));
         this->dmgType = DMG_NONE;
 
         if (this->fwork[A6_FWK_0] > 5.0f) {

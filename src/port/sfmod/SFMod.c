@@ -531,6 +531,20 @@ static void SFMod_OnGameUpdatePost(IEvent* event) {
         }
         sPrevRollState = gPlayer[0].rollState;
     }
+    // somersaults of player 1: start and length
+    if ((gGameState == GSTATE_PLAY) && (gPlayer != NULL)) {
+        static s32 sLoopStart = -1;
+        if (gPlayer[0].somersault && (sLoopStart < 0)) {
+            sLoopStart = gGameFrameCount;
+            printf("[SFMod] frame %d: somersault\n", gGameFrameCount);
+            fflush(stdout);
+        } else if (!gPlayer[0].somersault && (sLoopStart >= 0)) {
+            printf("[SFMod] frame %d: somersault over after %d frames\n", gGameFrameCount,
+                   (s32) (gGameFrameCount - sLoopStart));
+            fflush(stdout);
+            sLoopStart = -1;
+        }
+    }
 
     sDebugFrames++;
     if ((sDebugFrames % 30) == 0) {
@@ -617,6 +631,23 @@ static void SFMod_TestUpdate(void) {
     static s32 sTestLevel = -1;
     static s32 sTestPhase = -1;
     static s32 sTestLives = -1;
+    static s32 sTestMenuRestart = -2;
+    static s32 sTestMenuFrames = 0;
+
+    // SFMOD_TEST_MENU_RESTART=<frames>: after that many frames in the main menu, restart once like the invoice at the
+    // end of a playthrough (or the ranking after a game over) does
+    if (sTestMenuRestart == -2) {
+        const char* restart = getenv("SFMOD_TEST_MENU_RESTART");
+        sTestMenuRestart = (restart != NULL) ? atoi(restart) : -1;
+    }
+    if ((sTestMenuRestart > 0) && (gGameState == GSTATE_MENU) && (++sTestMenuFrames == sTestMenuRestart)) {
+        sTestMenuRestart = -1;
+        gStarCount = 0;
+        gGameState = GSTATE_INIT;
+        gDrawMode = DRAW_NONE;
+        printf("[SFMod] test: restart from the menu\n");
+        fflush(stdout);
+    }
 
     if ((gGameState != GSTATE_PLAY) || (gPlayState != PLAY_UPDATE) || (gPlayer == NULL)) {
         return;

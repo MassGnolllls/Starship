@@ -101,6 +101,12 @@ void SFModBoss_Ve1PillarInit(void* pillar);
 // all-range missions: Fortuna, Bolse (Hard: each enemy the level sends out gets a twin), Katina
 void SFModBoss_TwinEnemy(void* enemy, int32_t cap);
 int32_t SFModBoss_KatinaHatchEnemies(void);
+int32_t SFModBoss_FoBombDelay(void);
+void SFModBoss_FoBombCountdown(int32_t* countdown);
+// Sector Z: missiles from any side - (dx, dz) along a missile's way in (z in the original), the scene's camera
+float SFModBoss_SzAlongWay(void* missile, float dx, float dz);
+void SFModBoss_SzHitBy(void* missile);
+void SFModBoss_SzHitCamera(float* eyeX, float* eyeZ);
 
 // Andross (the head is OBJ_BOSS_AND_ANDROSS, the brain OBJ_BOSS_AND_BRAIN; the escape follows the brain)
 bool SFModBoss_AndrossNextAttack(void* head);
@@ -116,6 +122,7 @@ float SFModBoss_SpyborgFistSpeed(void);
 int32_t SFModBoss_SpyborgEyeEnd(int32_t end);
 void SFModBoss_SpyborgEyeSpread(void);
 bool SFModBoss_SpyborgNoTaunt(void);
+int32_t SFModBoss_SpyborgSlippyTime(int32_t frames);
 
 // tests only (SFMOD_TEST_JUMP_OBJ): Play_Init starts the level at an object of its list
 void SFModBoss_TestCheckpoint(void);

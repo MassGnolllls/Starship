@@ -111,6 +111,8 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
     ActorAllRange* wolf = &gActors[AI360_WOLF];
     ActorAllRange* greatFox = &gActors[19];
     s32 pad2[3];
+    // @mod: difficulty: the bomb's countdown is 50% (Hard 100%) longer: everything after its start comes later
+    s32 bombDelay = SFModBoss_FoBombDelay();
 
     PRINTF("Enm->work[0]=%d\n", this->iwork[0]);
     PRINTF("tim %d\n", gAllRangeEventTimer);
@@ -145,40 +147,49 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
     if (gAllRangeEventTimer == 7000) {
         AUDIO_PLAY_SFX(NA_SE_EXPLOSION_DEMO2, gBosses[0].sfxSource, 4);
         AllRange_ClearRadio();
-        Radio_PlayMessage(gMsg_ID_9390, RCID_ROB64);
+        if (bombDelay == 0) {
+            Radio_PlayMessage(gMsg_ID_9390, RCID_ROB64);
+        }
         gAllRangeCountdownScale = 1.0f;
         gShowAllRangeCountdown = 1;
         gAllRangeCountdown[0] = 1;
         gAllRangeCountdown[1] = 4;
         gAllRangeCountdown[2] = 99;
+        SFModBoss_FoBombCountdown(gAllRangeCountdown); // @mod
     }
 
-    if (gAllRangeEventTimer == 8036) {
+    // @mod: "Danger. One minute to explosion." when it's one minute
+    if ((bombDelay != 0) && (gAllRangeEventTimer == 7000 + bombDelay)) {
+        Radio_PlayMessage(gMsg_ID_9390, RCID_ROB64);
+    }
+
+    if (gAllRangeEventTimer == 8036 + bombDelay) {
         Radio_PlayMessage(gMsg_ID_9395, RCID_ROB64);
     }
 
-    if (gAllRangeEventTimer == 8540) {
+    if (gAllRangeEventTimer == 8540 + bombDelay) {
         Radio_PlayMessage(gMsg_ID_9400, RCID_ROB64);
         Audio_PlaySequence(SEQ_PLAYER_BGM, NA_BGM_STAGE_FO, 0, 0);
         gActors[1].aiIndex = gActors[2].aiIndex = gActors[3].aiIndex = gActors[4].aiIndex = gActors[5].aiIndex =
             gActors[6].aiIndex = gActors[7].aiIndex = -1;
     }
 
-    if ((gAllRangeSpawnEvent < gAllRangeEventTimer) && (gAllRangeEventTimer < 9970) && (gStarWolfTeamAlive[0] == 0) &&
-        (gStarWolfTeamAlive[1] == 0) && (gStarWolfTeamAlive[2] == 0) && (gStarWolfTeamAlive[3] == 0)) {
-        gAllRangeEventTimer = 9970;
+    if ((gAllRangeSpawnEvent < gAllRangeEventTimer) && (gAllRangeEventTimer < 9970 + bombDelay) &&
+        (gStarWolfTeamAlive[0] == 0) && (gStarWolfTeamAlive[1] == 0) && (gStarWolfTeamAlive[2] == 0) &&
+        (gStarWolfTeamAlive[3] == 0)) {
+        gAllRangeEventTimer = 9970 + bombDelay;
     }
 
-    if (gAllRangeEventTimer == 9056) {
+    if (gAllRangeEventTimer == 9056 + bombDelay) {
         if ((gStarWolfTeamAlive[0] != 0) || (gStarWolfTeamAlive[1] != 0) || (gStarWolfTeamAlive[2] != 0) ||
             ((gStarWolfTeamAlive[3] != 0))) {
             Radio_PlayMessage(gMsg_ID_9405, RCID_ROB64);
         } else {
-            gAllRangeEventTimer = 9995;
+            gAllRangeEventTimer = 9995 + bombDelay;
         }
     }
 
-    if (gAllRangeEventTimer == 9206) {
+    if (gAllRangeEventTimer == 9206 + bombDelay) {
         gShowAllRangeCountdown = false;
         this->state = 5;
         gPlayer[0].state = PLAYERSTATE_STANDBY;
@@ -190,12 +201,12 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
         }
     }
 
-    if ((gAllRangeEventTimer == 10000) && ((gStarWolfTeamAlive[0] != 0) || (gStarWolfTeamAlive[1] != 0) ||
+    if ((gAllRangeEventTimer == 10000 + bombDelay) && ((gStarWolfTeamAlive[0] != 0) || (gStarWolfTeamAlive[1] != 0) ||
                                            (gStarWolfTeamAlive[2] != 0) || (gStarWolfTeamAlive[3] != 0))) {
         Radio_PlayMessage(gMsg_ID_9420, RCID_FOX);
     }
 
-    if (gAllRangeEventTimer == 10100) {
+    if (gAllRangeEventTimer == 10100 + bombDelay) {
         gShowAllRangeCountdown = 0;
         this->iwork[0] = 0;
         this->state = 6;
@@ -319,7 +330,7 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
             break;
 
         case 5:
-            gAllRangeEventTimer = 9207;
+            gAllRangeEventTimer = 9207 + bombDelay;
             this->iwork[0]++;
             this->fwork[0] += 10.0f;
             player->cam.eye.x = 300.0f;
@@ -376,7 +387,7 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
                 }
 
                 gShowAllRangeCountdown = 1;
-                gAllRangeEventTimer = 9970;
+                gAllRangeEventTimer = 9970 + bombDelay;
             }
             break;
 
