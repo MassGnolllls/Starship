@@ -1596,6 +1596,92 @@ static void SFModBoss_Venom1Update(void) {
     fflush(stdout);
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * Venom 2: the fight against Star Wolf (before Andross)
+ *  regular enemy fighters (AI level 7, like all regular all-range enemies) attack Fox and the team; each one
+ *  comes back 30 s after it is shot down. Hard: also 4 tough fighters (Star Wolf's stats, black on the radar)
+ *  come with Star Wolf; they don't come back, and they needn't be shot down to go on to Andross
+ * ------------------------------------------------------------------------------------------------ */
+
+#define SF_VE2_REGULARS 6
+
+static bool sVe2Started;
+static s32 sVe2Regular[SF_VE2_REGULARS];  // actor slot of each regular fighter (-1: none)
+static s32 sVe2Respawn[SF_VE2_REGULARS];  // frames until it comes back
+
+static void SFModBoss_Ve2Spawn(s32 kind, s32 n) {
+    Player* pl = &gPlayer[0];
+    f32 angle = (SFModBoss_RandF() * 360.0f) * M_DTOR;
+    Actor* a = SFModBoss_SpawnFighter(kind, pl->pos.x + sinf(angle) * 7000.0f, 1500.0f + SFModBoss_RandF() * 1500.0f,
+                                      pl->pos.z + cosf(angle) * 7000.0f, angle / M_DTOR + 180.0f,
+                                      SFModBoss_FighterTarget(n));
+
+    if ((a != NULL) && (kind == SFFIGHTER_REGULAR) && (n < SF_VE2_REGULARS)) {
+        sVe2Regular[n] = (s32) (a - gActors);
+    }
+}
+
+static void SFModBoss_Venom2Update(void) {
+    Player* pl = &gPlayer[0];
+    s32 i;
+
+    if ((gLevelMode != LEVELMODE_ALL_RANGE) || (pl->state == PLAYERSTATE_LEVEL_COMPLETE) ||
+        (pl->state == PLAYERSTATE_DOWN)) {
+        if (sVe2Started) {
+            // the fight is over: the fighters leave
+            for (i = AI360_ENEMY; i < SFFIGHTER_SLOTS; i++) {
+                if ((gActors[i].obj.status == OBJ_ACTIVE) && SFModBoss_IsFighter(&gActors[i])) {
+                    Object_Kill(&gActors[i].obj, gActors[i].sfxSource);
+                }
+            }
+        }
+        sVe2Started = false;
+        return;
+    }
+    if (!sVe2Started) {
+        // once Star Wolf is there and Fox flies again
+        if ((gActors[AI360_WOLF].obj.status != OBJ_ACTIVE) || (gActors[AI360_WOLF].obj.id != OBJ_ACTOR_ALLRANGE) ||
+            (pl->state != PLAYERSTATE_ACTIVE) || (gActors[0].state != 2)) { // (2: STATE360_2, the fight is on)
+            return;
+        }
+        sVe2Started = true;
+        for (i = 0; i < SF_VE2_REGULARS; i++) {
+            sVe2Regular[i] = -1;
+            sVe2Respawn[i] = 0;
+            SFModBoss_Ve2Spawn(SFFIGHTER_REGULAR, i);
+        }
+        if (SFModGame_Hard()) {
+            for (i = 0; i < 4; i++) {
+                SFModBoss_Ve2Spawn(SFFIGHTER_TOUGH, i);
+            }
+        }
+        SFModBoss_Log("Venom 2: the fighters come");
+        return;
+    }
+    for (i = 0; i < SF_VE2_REGULARS; i++) {
+        s32 slot = sVe2Regular[i];
+        bool alive = (slot >= 0) && (gActors[slot].obj.status == OBJ_ACTIVE) &&
+                     (SFModBoss_FighterKind(&gActors[slot]) == SFFIGHTER_REGULAR);
+
+        if (alive) {
+            continue;
+        }
+        if (sVe2Respawn[i] == 0) {
+            sVe2Respawn[i] = 30 * 30; // 30 s
+            sVe2Regular[i] = -1;
+        } else if (--sVe2Respawn[i] == 0) {
+            SFModBoss_Ve2Spawn(SFFIGHTER_REGULAR, i);
+        }
+    }
+    if (sBossDebug && ((gGameFrameCount % 60) == 0)) {
+        printf("[SFBoss] Venom 2: regulars %d tough %d, wolves %d %d %d %d, respawn %d %d %d %d %d %d\n",
+               SFModBoss_CountFighters(SFFIGHTER_REGULAR), SFModBoss_CountFighters(SFFIGHTER_TOUGH),
+               gActors[4].obj.status, gActors[5].obj.status, gActors[6].obj.status, gActors[7].obj.status,
+               sVe2Respawn[0], sVe2Respawn[1], sVe2Respawn[2], sVe2Respawn[3], sVe2Respawn[4], sVe2Respawn[5]);
+        fflush(stdout);
+    }
+}
+
 // fox_ti.c
 extern s32* D_i5_801BBEF0;
 
@@ -1756,6 +1842,9 @@ void SFModBoss_Update(void) {
             break;
         case LEVEL_VENOM_1:
             SFModBoss_Venom1Update();
+            break;
+        case LEVEL_VENOM_2:
+            SFModBoss_Venom2Update();
             break;
         default:
             break;
