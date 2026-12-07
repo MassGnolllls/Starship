@@ -1376,6 +1376,100 @@ int32_t SFModBoss_BacoonPearls(int32_t count) {
 }
 
 /* ------------------------------------------------------------------------------------------------
+ * Titania: Goras
+ *  the spin attack spins twice (Hard three times), the second spin 25-50% faster, Hard the third one another
+ *  10-50% faster (random each time)
+ *  the arms fire twice (Hard three times) as fast: every shot becomes 2 (3) shots, a frame apart
+ *  the body parts regenerate 25% (Hard 50%) faster: the whole cycle from the last part shot off (the heart
+ *  opens, stays open, closes, the parts fly back) takes 1/1.25 (1/1.5) of the time
+ * ------------------------------------------------------------------------------------------------ */
+
+static s32 sGorasSpins;      // spins done in this attack
+static f32 sGorasSpinSpeed;  // the current spin's speed (1: the original)
+static f32 sGorasSpinFrames; // extra animation frames owed
+
+bool SFModBoss_GorasFireFrame(int32_t animFrame, int32_t fireFrame) {
+    s32 shots = SFModBoss_On() ? (s32) SFModBoss_Pick(1.0f, 2.0f, 3.0f) : 1;
+
+    // the original firing frames are at least 3 apart, so the extra shots never meet the next one
+    return (animFrame >= fireFrame) && (animFrame < fireFrame + shots);
+}
+
+int32_t SFModBoss_GorasRegen(int32_t frames) {
+    if (!SFModBoss_On()) {
+        return frames;
+    }
+    return (s32) (frames / SFModBoss_Pick(1.0f, 1.25f, 1.5f) + 0.5f);
+}
+
+float SFModBoss_GorasRegenSpeed(float speed) {
+    return SFModBoss_On() ? (speed * SFModBoss_Pick(1.0f, 1.25f, 1.5f)) : speed;
+}
+
+void SFModBoss_GorasSpin(void* bossPtr) {
+    // the spin: animation frames 38-140 (one turn); state 12's animation frame was just advanced
+    Boss* b = (Boss*) bossPtr;
+    s32 spins;
+
+    if (!SFModBoss_On()) {
+        return;
+    }
+    if (b->animFrame <= 1) {
+        sGorasSpins = 0;
+        sGorasSpinSpeed = 1.0f;
+        sGorasSpinFrames = 0.0f;
+        return;
+    }
+    if ((b->animFrame > 38) && (b->animFrame < 141)) {
+        sGorasSpinFrames += sGorasSpinSpeed - 1.0f;
+        while ((sGorasSpinFrames >= 1.0f) && (b->animFrame < 140)) {
+            b->animFrame++;
+            sGorasSpinFrames -= 1.0f;
+        }
+    }
+    spins = (s32) SFModBoss_Pick(1.0f, 2.0f, 3.0f);
+    if ((b->animFrame >= 141) && (sGorasSpins + 1 < spins)) {
+        // once more around, faster
+        sGorasSpins++;
+        b->animFrame = 38 + (b->animFrame - 141);
+        if (sGorasSpins == 1) {
+            sGorasSpinSpeed = 1.25f + SFModBoss_RandF() * 0.25f;
+        } else {
+            sGorasSpinSpeed *= 1.1f + SFModBoss_RandF() * 0.4f;
+        }
+        if (sBossDebug) {
+            printf("[SFBoss] frame %d: Titania: spin %d at %.2f\n", gGameFrameCount, sGorasSpins + 1, sGorasSpinSpeed);
+            fflush(stdout);
+        }
+    }
+}
+
+// fox_ti.c
+extern s32* D_i5_801BBEF0;
+
+static void SFModBoss_TitaniaUpdate(void) {
+    Boss* b = &gBosses[0];
+
+    if ((b->obj.status != OBJ_ACTIVE) || (b->obj.id != OBJ_BOSS_TI_GORAS) || (D_i5_801BBEF0 == NULL)) {
+        return;
+    }
+    // tests only: SFMOD_TEST_PHASE=2 skips the first phase, 3 also makes every attack the spin attack
+    if ((SFModBoss_TestPhase() >= 2) && (b->state == 3) && (D_i5_801BBEF0[27] > 0)) {
+        D_i5_801BBEF0[27] = 0;
+    }
+    if ((SFModBoss_TestPhase() == 3) && (b->state >= 7) && (b->state <= 11) && (b->animFrame == 0) &&
+        (b->swork[1] != 12)) {
+        b->swork[1] = 12;
+    }
+    if (sBossDebug && ((gGameFrameCount % 30) == 0)) {
+        printf("[SFBoss] Titania: state %d next %d frame %d parts %d %d %d %d regen %d/%d heart %d\n", b->state,
+               b->swork[1], b->animFrame, b->swork[9], b->swork[10], b->swork[11], b->swork[12], b->swork[28],
+               b->swork[27], b->swork[21]);
+        fflush(stdout);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
  * The team in boss fights with fighters around: it takes them on (and still keeps out of the boss fight)
  * ------------------------------------------------------------------------------------------------ */
 
@@ -1504,6 +1598,9 @@ void SFModBoss_Update(void) {
             break;
         case LEVEL_AREA_6:
             SFModBoss_Area6Update();
+            break;
+        case LEVEL_TITANIA:
+            SFModBoss_TitaniaUpdate();
             break;
         default:
             break;

@@ -88,6 +88,12 @@ void SFModBoss_GorgonHit(void* boss, bool ballPhase);
 // Aquas
 int32_t SFModBoss_BacoonPearls(int32_t count);
 
+// Titania
+bool SFModBoss_GorasFireFrame(int32_t animFrame, int32_t fireFrame);
+int32_t SFModBoss_GorasRegen(int32_t frames);
+float SFModBoss_GorasRegenSpeed(float speed);
+void SFModBoss_GorasSpin(void* boss);
+
 // Sector X
 void SFModBoss_SpyborgFaster(void* boss, int32_t kind, int32_t keyFrame);
 float SFModBoss_SpyborgFistTurn(void* boss, float step, bool left);

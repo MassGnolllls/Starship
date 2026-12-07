@@ -14,6 +14,7 @@
 #include "assets/ast_A_ti.h"
 #include "assets/ast_landmaster.h"
 #include "assets/ast_enmy_planet.h"
+#include "port/sfmod/SFModBoss.h" // @mod: difficulty
 
 typedef struct {
     /* 0x00 */ PosRot unk_00;
@@ -4016,7 +4017,7 @@ void Titania_80193DF0(TiGoras* this) {
                 if (pad == 4) {
                     D_i5_801BBEF0[41] = 0;
                     this->swork[28] = 1;
-                    this->swork[27] = 80;
+                    this->swork[27] = SFModBoss_GorasRegen(80); // @mod: difficulty: faster regeneration
                     this->swork[35]++;
                 }
             } else if ((gBossHealthBar > 0) && (D_i5_801B7904[this->dmgPart] == 23) && (this->swork[29] != 0) &&
@@ -4086,7 +4087,7 @@ void Titania_80193DF0(TiGoras* this) {
                         if (pad == 4) {
                             D_i5_801BBEF0[41] = 0;
                             this->swork[28] = 1;
-                            this->swork[27] = 80;
+                            this->swork[27] = SFModBoss_GorasRegen(80); // @mod: difficulty: faster regeneration
                             this->swork[35]++;
                         }
                     }
@@ -4150,7 +4151,7 @@ void Titania_80193DF0(TiGoras* this) {
             D_i5_801BBEF4[1] += 4.0;
             if (D_i5_801BBEF4[2] >= 116.0f) {
                 this->swork[28]++;
-                D_i5_801BBEF4[3] = 40.0f;
+                D_i5_801BBEF4[3] = SFModBoss_GorasRegen(40); // @mod: difficulty
                 D_i5_801BBEF4[5] = 5.0f;
                 D_i5_801BBEF4[4] = 20.0f;
                 this->swork[29] = 1;
@@ -4162,14 +4163,14 @@ void Titania_80193DF0(TiGoras* this) {
         case 4:
             D_i5_801BBEF4[3]--;
             if (D_i5_801BBEF4[3] == 0) {
-                this->swork[27] = 300;
+                this->swork[27] = SFModBoss_GorasRegen(300); // @mod: difficulty
                 this->swork[28]++;
             }
             break;
 
         case 5:
             if (this->swork[27] == 0) {
-                D_i5_801BBEF4[3] = 40.0f;
+                D_i5_801BBEF4[3] = SFModBoss_GorasRegen(40); // @mod: difficulty
                 D_i5_801BBEF4[5] = 5.0f;
                 D_i5_801BBEF4[4] = 20.0f;
                 this->swork[28]++;
@@ -4209,7 +4210,7 @@ void Titania_80193DF0(TiGoras* this) {
                     actor->info.cullDistance = 5000.0f;
                     actor->work_046 = D_i5_801B7770[D_i5_801B8198[i].unk_00][5];
                     actor->work_048 = D_i5_801B7770[D_i5_801B8198[i].unk_00][1];
-                    D_i5_801B8198[i].unk_0C = D_i5_801B8198[i].unk_04;
+                    D_i5_801B8198[i].unk_0C = SFModBoss_GorasRegen(D_i5_801B8198[i].unk_04); // @mod: difficulty
                     actor->vel.z = this->vel.z;
                     D_i5_801BBF00[D_i5_801B8198[i].unk_00].unk_26 |= 1;
                 }
@@ -4241,12 +4242,13 @@ void Titania_80193DF0(TiGoras* this) {
                         pad2 = D_i5_801B8198[i].unk_00;
                         Matrix_MultVec3f(gCalcMatrix, &D_i5_801BBF00[pad2].unk_00.pos, &spC8);
 
-                        sp9C =
-                            fabsf(Math_SmoothStepToF(&actor->obj.pos.x, this->obj.pos.x + spC8.x, 1.0f, 40.0f, 0.01f));
-                        sp9C +=
-                            fabsf(Math_SmoothStepToF(&actor->obj.pos.y, this->obj.pos.y + spC8.y, 1.0f, 40.0f, 0.01f));
-                        sp9C +=
-                            fabsf(Math_SmoothStepToF(&actor->obj.pos.z, this->obj.pos.z + spC8.z, 1.0f, 90.0f, 0.01f));
+                        // @mod: difficulty: the parts fly back faster
+                        sp9C = fabsf(Math_SmoothStepToF(&actor->obj.pos.x, this->obj.pos.x + spC8.x, 1.0f,
+                                                        SFModBoss_GorasRegenSpeed(40.0f), 0.01f));
+                        sp9C += fabsf(Math_SmoothStepToF(&actor->obj.pos.y, this->obj.pos.y + spC8.y, 1.0f,
+                                                         SFModBoss_GorasRegenSpeed(40.0f), 0.01f));
+                        sp9C += fabsf(Math_SmoothStepToF(&actor->obj.pos.z, this->obj.pos.z + spC8.z, 1.0f,
+                                                         SFModBoss_GorasRegenSpeed(90.0f), 0.01f));
 
                         actor->obj.rot.x += 20.0f;
                         actor->obj.rot.y += 20.0f;
@@ -4439,7 +4441,8 @@ void Titania_80193DF0(TiGoras* this) {
         case 7:
             if (this->swork[9] > 0) {
                 for (i = 0; i < 9; i++) {
-                    if (this->animFrame == D_i5_801B8138[i]) {
+                    // @mod: difficulty: Medium 2, Hard 3 shots for every one (twice/three times as fast)
+                    if (SFModBoss_GorasFireFrame(this->animFrame, D_i5_801B8138[i])) {
                         sp90.x = this->obj.pos.x + this->fwork[23];
                         sp90.y = this->obj.pos.y + this->fwork[24];
                         sp90.z = this->obj.pos.z + this->fwork[25];
@@ -4454,7 +4457,7 @@ void Titania_80193DF0(TiGoras* this) {
 
             if ((this->swork[10] > 0) && ((D_i5_801BBEF0[41] == 2) || (D_i5_801BBEF0[8] != 0))) {
                 for (i = 0; i < 9; i++) {
-                    if (this->animFrame == D_i5_801B814C[i]) {
+                    if (SFModBoss_GorasFireFrame(this->animFrame, D_i5_801B814C[i])) { // @mod: difficulty
                         sp90.x = this->obj.pos.x + this->fwork[29];
                         sp90.y = this->obj.pos.y + this->fwork[30];
                         sp90.z = this->obj.pos.z + this->fwork[31];
@@ -4740,6 +4743,7 @@ void Titania_80193DF0(TiGoras* this) {
             Math_SmoothStepToVec3fArray(D_i5_801BC978, D_i5_801BCDC8, 1, 92, this->fwork[0], 360.0f, 0.01f);
 
             this->animFrame++;
+            SFModBoss_GorasSpin(this); // @mod: difficulty: Medium 2, Hard 3 spins, each one faster
             if (this->animFrame >= (Animation_GetFrameCount(&D_TI_A009990) * 2)) {
                 this->swork[33] = 0;
                 this->fwork[48] = 0;
