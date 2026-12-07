@@ -8,6 +8,7 @@
 #include "assets/ast_enmy_planet.h"
 #include "assets/ast_zoness.h"
 #include "port/interpolation/FrameInterpolation.h"
+#include "port/sfmod/SFModBoss.h" // @mod: difficulty
 
 #define TRAP_ENEMY_LASERS (1000)
 
@@ -3213,6 +3214,79 @@ void Zoness_ZoSarumarine_Update(ZoSarumarine* this) {
     }
 }
 
+// @mod: difficulty (Medium/Hard): extra balls and barrels from the side cannons, turned away from the aim
+static void Zoness_SFModExtraBalls(ZoSarumarine* this, s32 arg1, f32 xOff, f32 yOff, f32 zOff, f32 yRot) {
+    Vec3f src = { 0.0f, 0.0f, 50.0f };
+    Vec3f dest;
+    s32 n;
+    s32 i;
+
+    for (n = 1; n < SFModBoss_ZonessShots(); n++) {
+        f32 yawOff = SFModBoss_ZonessSpread(n, 8.0f, 14.0f);
+
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            ZoBall* zoBall = &gActors[i];
+
+            if (zoBall->obj.status != OBJ_FREE) {
+                continue;
+            }
+            Actor_Initialize(zoBall);
+            zoBall->obj.status = OBJ_INIT;
+            zoBall->obj.id = OBJ_ACTOR_ZO_BALL;
+            zoBall->obj.pos.x = this->obj.pos.x + xOff;
+            zoBall->obj.pos.y = this->obj.pos.y + yOff;
+            zoBall->obj.pos.z = this->obj.pos.z + zOff;
+            zoBall->health = 10;
+            Matrix_RotateY(gCalcMatrix, this->obj.rot.y * M_DTOR, MTXF_NEW);
+            Matrix_RotateX(gCalcMatrix, this->obj.rot.x * M_DTOR, MTXF_APPLY);
+            Matrix_RotateY(gCalcMatrix, (sZoFwork[ZO_BSF_15 + arg1] + yawOff) * M_DTOR, MTXF_APPLY);
+            Matrix_RotateX(gCalcMatrix, M_DTOR * yRot, MTXF_APPLY);
+            Matrix_MultVec3fNoTranslate(gCalcMatrix, &src, &dest);
+            zoBall->vel.x = dest.x;
+            zoBall->vel.y = dest.y;
+            zoBall->vel.z = this->vel.z + dest.z;
+            Object_SetInfo(&zoBall->info, zoBall->obj.id);
+            break;
+        }
+    }
+}
+
+static void Zoness_SFModExtraMines(ZoSarumarine* this, s32 side) {
+    Vec3f src = { 0.0f, 0.0f, 20.0f };
+    Vec3f dest;
+    s32 n;
+    s32 i;
+
+    for (n = 1; n < SFModBoss_ZonessShots(); n++) {
+        f32 yawOff = SFModBoss_ZonessSpread(n, 20.0f, 30.0f);
+
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            ZoMine* mine = &gActors[i];
+
+            if (mine->obj.status != OBJ_FREE) {
+                continue;
+            }
+            Actor_Initialize(mine);
+            mine->obj.status = OBJ_INIT;
+            mine->obj.id = OBJ_ACTOR_ZO_MINE;
+            mine->obj.pos.x = sZoFwork[ZO_BSF_37_X + 3 * side];
+            mine->obj.pos.y = sZoFwork[ZO_BSF_37_Y + 3 * side];
+            mine->obj.pos.z = sZoFwork[ZO_BSF_37_Z + 3 * side];
+            mine->obj.rot.y = this->obj.rot.y;
+            mine->timer_0BC = 300;
+            mine->health = 10;
+            mine->iwork[10] = 1; // it stops drifting sideways when it lands
+            Matrix_RotateY(gCalcMatrix, (this->obj.rot.y + yawOff) * M_DTOR, MTXF_NEW);
+            Matrix_RotateX(gCalcMatrix, this->obj.rot.x * M_DTOR, MTXF_APPLY);
+            Matrix_MultVec3fNoTranslate(gCalcMatrix, &src, &dest);
+            mine->vel.x = dest.x;
+            mine->vel.z = this->vel.z + dest.z;
+            Object_SetInfo(&mine->info, mine->obj.id);
+            break;
+        }
+    }
+}
+
 void Zoness_801986FC(ZoSarumarine* this, s32 arg1, f32 xOff, f32 yOff, f32 zOff, f32 yRot) {
     ZoBall* zoBall = NULL;
     Vec3f src = { 0.0f, 0.0f, 50.0f };
@@ -3267,6 +3341,8 @@ void Zoness_801986FC(ZoSarumarine* this, s32 arg1, f32 xOff, f32 yOff, f32 zOff,
                 break;
             }
         }
+        // @mod: difficulty: more balls (Medium 2, Hard 3); the extra ones with a wider spread
+        Zoness_SFModExtraBalls(this, arg1, xOff, yOff, zOff, yRot);
     }
 
 #ifndef AVOID_UB
@@ -3311,6 +3387,8 @@ void Zoness_801989FC(ZoSarumarine* this) {
                     break;
                 }
             }
+            // @mod: difficulty: more barrels (Medium 2, Hard 3 per side), the extra ones with a wider spread
+            Zoness_SFModExtraMines(this, i);
         }
     }
 }
@@ -3329,7 +3407,7 @@ void Zoness_80198BE8(ZoSarumarine* this, s32 arg1) {
         sZoSwork[ZO_BSS_41 + arg1]++;
         if (sZoSwork[ZO_BSS_41 + arg1] > 10) {
             sZoSwork[ZO_BSS_41 + arg1] = 0;
-            sZoSwork[ZO_BSS_39 + arg1] = 30;
+            sZoSwork[ZO_BSS_39 + arg1] = SFModBoss_ZonessFirePause(30); // @mod: difficulty
             if (arg1 == 1) {
                 Audio_KillSfxBySourceAndId(this->sfxSource, NA_SE_EN_ZOBOSS_BEAM);
             }
@@ -3607,6 +3685,9 @@ void Zoness_ZoMine_Update(ZoMine* this) {
                 this->vel.y = 0.0f;
                 this->gravity = 0.0f;
                 this->fwork[0] = 0.0f;
+                if (this->iwork[10] != 0) { // @mod: an extra barrel stops drifting sideways
+                    this->vel.x = 0.0f;
+                }
             }
             break;
 
@@ -3820,7 +3901,8 @@ void Zoness_ZoSpikeBall_Update(ZoSpikeBall* this) {
             this->obj.pos.y = sZoFwork[ZO_BSF_65_Y];
             this->obj.pos.z = sZoFwork[ZO_BSF_65_Z];
 
-            if ((sZoSwork[ZO_BSS_20] != 0) && (this->timer_0BC == 0)) {
+            // @mod: difficulty: Medium/Hard also every 5-10 s, whatever the boss is doing
+            if ((this->timer_0BC == 0) && ((sZoSwork[ZO_BSS_20] != 0) || SFModBoss_ZonessAnchorDue(this))) {
                 if ((sZoSwork[ZO_BSS_8] == 0) && (gBosses[0].state == 8)) {
                     var_fv1 = RAND_FLOAT_CENTERED(3000.0f);
                     var_fa0 = 0.0f;
@@ -3828,13 +3910,16 @@ void Zoness_ZoSpikeBall_Update(ZoSpikeBall* this) {
                     var_fv1 = 0.0f;
                     var_fa0 = 100.0f;
                 }
-                Zoness_8019A4E0(this, gPlayer[0].pos.x + var_fv1, gPlayer[0].pos.y + var_fa0, gPlayer[0].pos.z, 80.0f);
+                // @mod: difficulty: Hard 50% faster (and so a shorter flight)
+                Zoness_8019A4E0(this, gPlayer[0].pos.x + var_fv1, gPlayer[0].pos.y + var_fa0, gPlayer[0].pos.z,
+                                SFModBoss_ZonessAnchorSpeed(80.0f));
                 this->vel.z -= gPathVelZ;
                 Zoness_Effect394_Spawn3(sZoFwork[ZO_BSF_65_X], sZoFwork[ZO_BSF_65_Y], sZoFwork[ZO_BSF_65_Z], 30.0f);
                 Zoness_Effect394_Spawn3(sZoFwork[ZO_BSF_65_X], sZoFwork[ZO_BSF_65_Y], sZoFwork[ZO_BSF_65_Z], 30.0f);
                 Zoness_Effect394_Spawn3(sZoFwork[ZO_BSF_65_X], sZoFwork[ZO_BSF_65_Y], sZoFwork[ZO_BSF_65_Z], 30.0f);
 
-                this->timer_0BC = (s32) ((fabsf(sZoFwork[ZO_BSF_28] - -2600.0f) / 100.0f) + 30.0f);
+                this->timer_0BC =
+                    SFModBoss_ZonessAnchorFlight((s32) ((fabsf(sZoFwork[ZO_BSF_28] - -2600.0f) / 100.0f) + 30.0f));
                 this->timer_0C0 = 3;
                 AUDIO_PLAY_SFX(NA_SE_EN_M_BALL_SHOT, this->sfxSource, 4);
                 this->state++;
@@ -3872,7 +3957,7 @@ void Zoness_ZoSpikeBall_Update(ZoSpikeBall* this) {
                 sp48 = fabsf(this->obj.pos.z - sZoFwork[ZO_BSF_65_Z]);
                 var_fa0 = sqrtf(SQ(sp4C) + SQ(sp48)) * 0.5f;
                 Zoness_8019A4E0(this, sZoFwork[ZO_BSF_65_X], sZoFwork[ZO_BSF_65_Y] - var_fa0, sZoFwork[ZO_BSF_65_Z],
-                                30.0f);
+                                SFModBoss_ZonessAnchorSpeed(30.0f)); // @mod: difficulty
                 this->vel.z -= gPathVelZ;
             }
 

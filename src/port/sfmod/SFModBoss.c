@@ -1148,6 +1148,100 @@ static void SFModBoss_MacbethUpdate(void) {
 }
 
 /* ------------------------------------------------------------------------------------------------
+ * Zoness: Sarumarine
+ *  both side cannons fire 2 (Hard 3) grey balls instead of 1 and launch 2 (Hard 3) explosive barrels instead of 1;
+ *  the extra ones with a wider spread
+ *  the anchor (the spiked ball on the chain, gActors[1]) is also launched at Fox every 5-10 s, whatever the boss
+ *  is doing; the pause starts when it's back. Hard: it flies and is pulled back 50% faster
+ *  last phase: the pause between the fire bursts -50% (Hard: none)
+ * The anchor's iwork[10]: frames until the mod launches it (0: no pause running)
+ * ------------------------------------------------------------------------------------------------ */
+
+int32_t SFModBoss_ZonessShots(void) {
+    return SFModBoss_On() ? (s32) SFModBoss_Pick(1.0f, 2.0f, 3.0f) : 1;
+}
+
+float SFModBoss_ZonessSpread(int32_t n, float minAngle, float maxAngle) {
+    static f32 sSide = 1.0f;
+    f32 angle = minAngle + SFModBoss_RandF() * (maxAngle - minAngle);
+
+    // the first extra one to a random side, the second one to the other side
+    if (n <= 1) {
+        sSide = (SFModBoss_Rand() & 1) ? 1.0f : -1.0f;
+        return sSide * angle;
+    }
+    return -sSide * angle;
+}
+
+int32_t SFModBoss_ZonessFirePause(int32_t frames) {
+    if (!SFModBoss_On()) {
+        return frames;
+    }
+    return SFModGame_Hard() ? 0 : (frames / 2);
+}
+
+bool SFModBoss_ZonessAnchorDue(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    Boss* b = &gBosses[0];
+
+    if (!SFModBoss_On() || (b->obj.status != OBJ_ACTIVE) || (b->obj.id != OBJ_BOSS_ZO_SARUMARINE)) {
+        return false;
+    }
+    // not while it comes up at the start, and not when it's beaten
+    if ((b->state < 1) || (b->state == 6) || (b->state == 7)) {
+        a->iwork[10] = 0;
+        return false;
+    }
+    if (a->iwork[10] == 0) {
+        a->iwork[10] = 150 + (SFModBoss_Rand() % 151); // 5-10 s
+        return false;
+    }
+    a->iwork[10]--;
+    if (a->iwork[10] > 0) {
+        return false;
+    }
+    SFModBoss_Log("Zoness: the anchor is launched");
+    return true;
+}
+
+float SFModBoss_ZonessAnchorSpeed(float speed) {
+    return (SFModBoss_On() && SFModGame_Hard()) ? (speed * 1.5f) : speed;
+}
+
+int32_t SFModBoss_ZonessAnchorFlight(int32_t frames) {
+    // the same distance at the higher speed
+    return (SFModBoss_On() && SFModGame_Hard()) ? (s32) (frames / 1.5f + 0.5f) : frames;
+}
+
+static void SFModBoss_ZonessUpdate(void) {
+    Actor* anchor = &gActors[1];
+
+    // while the anchor is out, no pause runs (a new one starts when it's back)
+    if ((anchor->obj.status == OBJ_ACTIVE) && (anchor->obj.id == OBJ_ACTOR_SPIKEBALL) && (anchor->state != 0)) {
+        anchor->iwork[10] = 0;
+    }
+    if (sBossDebug && ((gGameFrameCount % 30) == 0) && (gBosses[0].obj.id == OBJ_BOSS_ZO_SARUMARINE)) {
+        s32 balls = 0;
+        s32 mines = 0;
+        s32 i;
+
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            if (gActors[i].obj.status == OBJ_FREE) {
+                continue;
+            }
+            if (gActors[i].obj.id == OBJ_ACTOR_ZO_BALL) {
+                balls++;
+            } else if (gActors[i].obj.id == OBJ_ACTOR_ZO_MINE) {
+                mines++;
+            }
+        }
+        printf("[SFBoss] Zoness: boss state %d health %d, anchor state %d pause %d, balls %d, barrels %d\n",
+               gBosses[0].state, gBosses[0].health, anchor->state, (s32) anchor->iwork[10], balls, mines);
+        fflush(stdout);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
  * The team in boss fights with fighters around: it takes them on (and still keeps out of the boss fight)
  * ------------------------------------------------------------------------------------------------ */
 
@@ -1270,6 +1364,9 @@ void SFModBoss_Update(void) {
             break;
         case LEVEL_MACBETH:
             SFModBoss_MacbethUpdate();
+            break;
+        case LEVEL_ZONESS:
+            SFModBoss_ZonessUpdate();
             break;
         default:
             break;

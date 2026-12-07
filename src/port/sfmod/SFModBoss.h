@@ -69,6 +69,14 @@ float SFModBoss_MacbethSpearRotZ(void* spear, float rotZ);
 float SFModBoss_MacbethSpearStickY(void* spear, float y);
 bool SFModBoss_MacbethSpearExplode(void* spear);
 
+// Zoness
+int32_t SFModBoss_ZonessShots(void);
+float SFModBoss_ZonessSpread(int32_t n, float minAngle, float maxAngle);
+int32_t SFModBoss_ZonessFirePause(int32_t frames);
+bool SFModBoss_ZonessAnchorDue(void* anchor);
+float SFModBoss_ZonessAnchorSpeed(float speed);
+int32_t SFModBoss_ZonessAnchorFlight(int32_t frames);
+
 // Sector X
 void SFModBoss_SpyborgFaster(void* boss, int32_t kind, int32_t keyFrame);
 float SFModBoss_SpyborgFistTurn(void* boss, float step, bool left);
