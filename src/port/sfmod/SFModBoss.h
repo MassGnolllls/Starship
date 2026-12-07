@@ -77,6 +77,14 @@ bool SFModBoss_ZonessAnchorDue(void* anchor);
 float SFModBoss_ZonessAnchorSpeed(float speed);
 int32_t SFModBoss_ZonessAnchorFlight(int32_t frames);
 
+// Area 6
+int32_t SFModBoss_GorgonTentacles(void);
+int32_t SFModBoss_GorgonFighters(int32_t eventType);
+void SFModBoss_GorgonBallHit(void);
+float SFModBoss_GorgonBallSpeed(float speed);
+int32_t SFModBoss_GorgonLaserTime(int32_t frames);
+void SFModBoss_GorgonHit(void* boss, bool ballPhase);
+
 // Sector X
 void SFModBoss_SpyborgFaster(void* boss, int32_t kind, int32_t keyFrame);
 float SFModBoss_SpyborgFistTurn(void* boss, float step, bool left);

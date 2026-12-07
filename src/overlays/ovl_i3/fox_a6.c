@@ -7,6 +7,7 @@
 #include "global.h"
 #include "assets/ast_area_6.h"
 #include "fox_record.h"
+#include "port/sfmod/SFModBoss.h" // @mod: difficulty
 
 void Area6_8018A1B0(Boss* this, s32 arg1);
 void Area6_8018A2C4(Boss* this);
@@ -467,6 +468,29 @@ void Area6_A6Gorgon_Init(A6Gorgon* this) {
     AUDIO_PLAY_SFX(NA_SE_EN_SHIELD_ROLL_LEVEL, this->sfxSource, 4);
 }
 
+// @mod: difficulty: Medium 2, Hard 3 tentacles at the same time (when one has just started an attack)
+static void Area6_SFModMoreTentacles(A6Gorgon* this) {
+    s32 more = SFModBoss_GorgonTentacles() - 1;
+    bool started = false;
+    s32 i;
+
+    for (i = 0; i < 3; i++) {
+        if ((this->swork[A6_SWK_18 + i] == 1) && (this->swork[A6_SWK_12 + i] == 15)) {
+            started = true;
+        }
+    }
+    if (!started) {
+        return;
+    }
+    for (i = 0; (i < 3) && (more > 0); i++) {
+        if ((this->swork[A6_SWK_18 + i] == 0) && (this->swork[A6_SWK_33 + i] != 0)) {
+            this->swork[A6_SWK_12 + i] = 15;
+            this->swork[A6_SWK_18 + i] = 1;
+            more--;
+        }
+    }
+}
+
 void Area6_A6Gorgon_Update(A6Gorgon* this) {
     s32 i;
     s32 pad;
@@ -501,6 +525,9 @@ void Area6_A6Gorgon_Update(A6Gorgon* this) {
     Matrix_RotateZ(gCalcMatrix, this->obj.rot.z * M_DTOR, MTXF_APPLY);
 
     if ((this->dmgType != DMG_NONE) && (this->health > 0)) {
+        // @mod: difficulty: Hard - in the energy ball phase hits that miss the balls charge a counter attack
+        SFModBoss_GorgonHit(this, (this->swork[A6_SWK_25] != 0) && (this->fwork[A6_FWK_0] > 5.0f) &&
+                                      (D_i3_801C2250[A6_BSS_0] == 0));
         this->dmgType = DMG_NONE;
 
         if (this->fwork[A6_FWK_0] > 5.0f) {
@@ -592,6 +619,7 @@ void Area6_A6Gorgon_Update(A6Gorgon* this) {
     if (gBosses[0].swork[A6_SWK_25] == 1) {
         sp120 = 2.0f;
     }
+    sp120 = SFModBoss_GorgonBallSpeed(sp120); // @mod: difficulty: faster for a second after a hit
 
     if (D_i3_801C2250[A6_BSS_10] != 0) {
         D_i3_801C22F0.unk_34 += sp120;
@@ -1157,6 +1185,8 @@ void Area6_A6Gorgon_Update(A6Gorgon* this) {
                             if (this->swork[A6_SWK_25] == 1) {
                                 spf124 = 1;
                             }
+                            // @mod: difficulty: Medium/Hard always fighters (they shoot and ram), no rockets
+                            spf124 = SFModBoss_GorgonFighters(spf124);
 
                             Area6_ActorMissileSeekPlayer_Spawn(this->obj.pos.x + sp8C.x, this->obj.pos.y + sp8C.y,
                                                                this->obj.pos.z + sp8C.z, 25.0f, pitch_110, yaw_10C, 10,
@@ -1553,6 +1583,7 @@ void Area6_8018A464(A6Gorgon* this, s32 arg1) {
                                 i = 3;
                             }
                         }
+                        Area6_SFModMoreTentacles(this); // @mod: difficulty
                     }
                 }
             }
@@ -1716,8 +1747,10 @@ void Area6_8018B9BC(A6Gorgon* this) {
             if (this->swork[A6_SWK_0 + j] != 0) {
                 if ((gGroundClipMode != 0) && (gPlayerShots[15].timer > 0)) {
                     this->swork[A6_SWK_0 + j] -= this->damage;
+                    SFModBoss_GorgonBallHit(); // @mod: difficulty
                 } else if (i + 1 == this->dmgPart) {
                     this->swork[A6_SWK_0 + j] -= this->damage;
+                    SFModBoss_GorgonBallHit(); // @mod: difficulty
                     if ((D_i3_801C2250[A6_BSS_25] == 0) && (this->swork[A6_SWK_25] == 1) && (Rand_ZeroOne() < 0.4f)) {
                         D_i3_801C2250[A6_BSS_10]++;
                         D_i3_801C2250[A6_BSS_10] &= 1;

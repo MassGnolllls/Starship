@@ -1242,6 +1242,122 @@ static void SFModBoss_ZonessUpdate(void) {
 }
 
 /* ------------------------------------------------------------------------------------------------
+ * Area 6: Gorgon
+ *  tentacle attacks with 2 (Hard 3) tentacles at the same time instead of one
+ *  the ring of rockets is a ring of fighters (they shoot at Fox and try to ram him) from the start of the fight
+ *  (originally only in the last round)
+ *  the energy balls turn 50% (Hard 75%) faster for a second after a hit; the rainbow laser lasts 50% (Hard 100%)
+ *  longer
+ *  Hard: in the energy ball phase every hit that misses the balls charges a counter attack like Meteo's boss
+ *  (8 hits: three energy shots at Fox)
+ * ------------------------------------------------------------------------------------------------ */
+
+// fox_me.c
+extern void Meteo_Effect370_Spawn1(f32 x, f32 y, f32 z, f32 zRot);
+extern void Meteo_Effect370_Spawn2(f32 x, f32 y, f32 z, f32 zRot);
+
+static s32 sGorgonBoost;  // frames of the energy balls' speed boost left
+static s32 sGorgonCharge; // Hard: the counter attack's charge (it fires at 255)
+static s32 sGorgonPitch;
+static f32 sGorgonSfx[3];
+
+int32_t SFModBoss_GorgonTentacles(void) {
+    return SFModBoss_On() ? (s32) SFModBoss_Pick(1.0f, 2.0f, 3.0f) : 1;
+}
+
+int32_t SFModBoss_GorgonFighters(int32_t eventType) {
+    // the homing missile actor with event type 1 is the fighter (it fires every second)
+    return SFModBoss_On() ? 1 : eventType;
+}
+
+void SFModBoss_GorgonBallHit(void) {
+    if (SFModBoss_On()) {
+        sGorgonBoost = 30;
+    }
+}
+
+float SFModBoss_GorgonBallSpeed(float speed) {
+    if (SFModBoss_On() && (sGorgonBoost > 0)) {
+        return speed * SFModBoss_Pick(1.0f, 1.5f, 1.75f);
+    }
+    return speed;
+}
+
+int32_t SFModBoss_GorgonLaserTime(int32_t frames) {
+    return SFModBoss_On() ? (s32) (frames * SFModBoss_Pick(1.0f, 1.5f, 2.0f)) : frames;
+}
+
+void SFModBoss_GorgonHit(void* bossPtr, bool ballPhase) {
+    Boss* b = (Boss*) bossPtr;
+    s32 i;
+
+    if (!SFModBoss_On() || !SFModGame_Hard() || !ballPhase || (b->dmgType != DMG_BEAM) ||
+        ((b->dmgPart >= 4) && (b->dmgPart <= 6))) {
+        return;
+    }
+    sGorgonSfx[0] = b->obj.pos.x;
+    sGorgonSfx[1] = b->obj.pos.y;
+    sGorgonSfx[2] = b->obj.pos.z;
+    sGorgonCharge += 32;
+    Audio_SetTransposeAndPlaySfx(sGorgonSfx, NA_SE_EN_GRN_BEAM_CHARGE, sGorgonPitch);
+    if (++sGorgonPitch > 7) {
+        sGorgonPitch = 7;
+    }
+    if (sGorgonCharge < 255) {
+        return;
+    }
+    sGorgonCharge = 0;
+    sGorgonPitch = 0;
+    Audio_KillSfxBySource(sGorgonSfx);
+    // three of Meteo's energy shots out of the boss's front, aimed at Fox
+    for (i = 0; i < 3; i++) {
+        f32 x = b->obj.pos.x + (i - 1) * 250.0f;
+        f32 y = b->obj.pos.y + ((i == 1) ? 200.0f : -100.0f);
+        f32 z = b->obj.pos.z + 300.0f;
+
+        if (i == 0) {
+            Meteo_Effect370_Spawn2(x, y, z, 0.0f);
+        } else {
+            Meteo_Effect370_Spawn1(x, y, z, 0.0f);
+        }
+    }
+    SFModBoss_MeteoCounterFired();
+    SFModBoss_Log("Area 6: counter attack");
+}
+
+static void SFModBoss_Area6Update(void) {
+    Boss* b = &gBosses[0];
+
+    if ((b->obj.status != OBJ_ACTIVE) || (b->obj.id != OBJ_BOSS_A6_GORGON)) {
+        sGorgonBoost = sGorgonCharge = sGorgonPitch = 0;
+        return;
+    }
+    if (sGorgonBoost > 0) {
+        sGorgonBoost--;
+    }
+    if (sBossDebug && ((gGameFrameCount % 30) == 0)) {
+        s32 fighters = 0;
+        s32 rockets = 0;
+        s32 i;
+
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            if ((gActors[i].obj.status == OBJ_ACTIVE) && (gActors[i].obj.id == OBJ_ACTOR_MISSILE_SEEK_PLAYER)) {
+                if (gActors[i].eventType == 1) {
+                    fighters++;
+                } else {
+                    rockets++;
+                }
+            }
+        }
+        printf("[SFBoss] Area 6: state %d health %d balls %d/%d/%d round %d cover %.0f arms %d %d %d, fighters %d "
+               "rockets %d boost %d charge %d\n",
+               b->state, b->health, b->swork[15], b->swork[16], b->swork[17], b->swork[25], b->fwork[0], b->swork[18],
+               b->swork[19], b->swork[20], fighters, rockets, sGorgonBoost, sGorgonCharge);
+        fflush(stdout);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
  * The team in boss fights with fighters around: it takes them on (and still keeps out of the boss fight)
  * ------------------------------------------------------------------------------------------------ */
 
@@ -1367,6 +1483,9 @@ void SFModBoss_Update(void) {
             break;
         case LEVEL_ZONESS:
             SFModBoss_ZonessUpdate();
+            break;
+        case LEVEL_AREA_6:
+            SFModBoss_Area6Update();
             break;
         default:
             break;

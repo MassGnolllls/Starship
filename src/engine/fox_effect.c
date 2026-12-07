@@ -5,6 +5,7 @@
  */
 
 #include "port/sfmod/SFModGame.h"
+#include "port/sfmod/SFModBoss.h" // @mod: difficulty
 #include "global.h"
 #include "assets/ast_blue_marine.h"
 #include "assets/ast_arwing.h"
@@ -3756,7 +3757,7 @@ void Effect_Effect395_Update(Effect395* this) {
                         this->timer_50 = 10;
                         D_800D18EC = 0.0f;
                         D_800D18E8 = 0.0f;
-                        gBosses[0].timer_050 = 150;
+                        gBosses[0].timer_050 = SFModBoss_GorgonLaserTime(150); // @mod: difficulty: longer
                         gBosses[0].state = 6;
                         this->unk_44++;
                     }
