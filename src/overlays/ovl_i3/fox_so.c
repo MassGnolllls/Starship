@@ -7,6 +7,7 @@
 #include "global.h"
 #include "assets/ast_bg_planet.h"
 #include "assets/ast_solar.h"
+#include "port/sfmod/SFModBoss.h" // @mod
 
 typedef void (*SoVulkainfunc)(SoVulkain*);
 
@@ -1639,6 +1640,7 @@ void Solar_801A2C98(SoVulkain* this) {
     if (this->swork[SO_SWK_11] != 0) {
         this->swork[SO_SWK_11]--;
     }
+    SFModBoss_VulkainCooldown(this); // @mod: Medium/Hard - less waiting between attacks
 
     if (this->state == 0) {
         if (this->swork[SO_SWK_11] == 0) {
@@ -1725,6 +1727,7 @@ void Solar_801A3128(SoVulkain* this) {
     if (this->swork[SO_SWK_11] != 0) {
         this->swork[SO_SWK_11]--;
     }
+    SFModBoss_VulkainCooldown(this); // @mod: Medium/Hard - less waiting between attacks
 
     if (this->state == 0) {
         if (this->swork[SO_SWK_11] == 0) {
@@ -1850,6 +1853,7 @@ void Solar_801A3510(SoVulkain* this) {
 
             if (this->animFrame == 94) {
                 Solar_801A0DF8(this->fwork[SO_FWK_13], this->fwork[SO_FWK_15], RAND_FLOAT_CENTERED(60.0f), 4, 2.0f);
+                SFModBoss_VulkainFireArcs(this->fwork[SO_FWK_13], this->fwork[SO_FWK_15]); // @mod: more fire
                 this->timer_050 = 90;
             }
             break;

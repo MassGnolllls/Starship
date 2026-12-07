@@ -52,6 +52,10 @@ bool SFModBoss_UpdateTurret(void* actor);
 int32_t SFModBoss_TeamAttackGap(void);
 bool SFModBoss_TeamAttacksBoss(void);
 
+// Solar
+void SFModBoss_VulkainCooldown(void* boss);
+void SFModBoss_VulkainFireArcs(float x, float z);
+
 // Sector X
 void SFModBoss_SpyborgFaster(void* boss, int32_t kind, int32_t keyFrame);
 float SFModBoss_SpyborgFistTurn(void* boss, float step, bool left);

@@ -832,6 +832,117 @@ bool SFModBoss_TeamAttacksBoss(void) {
 }
 
 /* ------------------------------------------------------------------------------------------------
+ * Solar: Vulkain
+ *  attack cooldown -50% (Hard -80%): after resurfacing he waits less before the next attack
+ *  the arm attack with the bouncing fire (a fire arc out of the lava, gActors[6]) makes 2 arcs: the usual one
+ *  and one aimed at Fox; Hard 4: the usual one, one aimed at Fox, two more towards Fox with a wider spread
+ * ------------------------------------------------------------------------------------------------ */
+
+#define SF_MAX_ARCS 3
+static s32 sArcs[SF_MAX_ARCS]; // actor slots of the extra fire arcs (-1: none)
+static bool sArcAims[SF_MAX_ARCS];
+
+void SFModBoss_VulkainCooldown(void* bossPtr) {
+    // the countdown events of the dive states happen at these values (don't skip them)
+    static const s16 sKeys[] = { 220, 210, 150, 108, 100, 80, 50, 0 };
+    Boss* b = (Boss*) bossPtr;
+    s32 extra;
+    s32 k;
+
+    if (!SFModBoss_On() || (b->state != 1)) {
+        return;
+    }
+    extra = SFModGame_Hard() ? 4 : 1;
+    while ((extra-- > 0) && (b->swork[11] > 0)) {
+        for (k = 0; k < ARRAY_COUNT(sKeys); k++) {
+            if (b->swork[11] == sKeys[k]) {
+                return;
+            }
+        }
+        b->swork[11]--;
+    }
+}
+
+static void SFModBoss_SpawnArc(s32 n, f32 x, f32 z, f32 yaw, bool aim) {
+    s32 i;
+
+    for (i = 11; i < ARRAY_COUNT(gActors); i++) {
+        Actor* a = &gActors[i];
+
+        if (a->obj.status != OBJ_FREE) {
+            continue;
+        }
+        Actor_Initialize(a);
+        a->obj.status = OBJ_ACTIVE;
+        a->obj.id = OBJ_ACTOR_SO_PROMINENCE;
+        Object_SetInfo(&a->info, a->obj.id);
+        a->state = 0;
+        a->obj.pos.x = x;
+        a->obj.pos.y = -2.0f;
+        a->obj.pos.z = z;
+        a->obj.rot.y = yaw;
+        a->timer_0BC = n * 3; // (not all in the same frame)
+        a->timer_0BE = 50;
+        a->counter_04E = 0;
+        Object_SetSfxSourceToPos(a->sfxSource, &a->obj.pos);
+        sArcs[n] = i;
+        sArcAims[n] = aim;
+        return;
+    }
+}
+
+void SFModBoss_VulkainFireArcs(float x, float z) {
+    f32 toFox;
+    s32 n;
+
+    if (!SFModBoss_On()) {
+        return;
+    }
+    toFox = Math_RadToDeg(Math_Atan2F(gPlayer[0].pos.x - x, gPlayer[0].trueZpos - z));
+    for (n = 0; n < SF_MAX_ARCS; n++) {
+        sArcs[n] = -1;
+    }
+    SFModBoss_SpawnArc(0, x, z, toFox, true);
+    if (SFModGame_Hard()) {
+        SFModBoss_SpawnArc(1, x - 150.0f, z, toFox + 20.0f + SFModBoss_RandF() * 25.0f, false);
+        SFModBoss_SpawnArc(2, x + 150.0f, z, toFox - 20.0f - SFModBoss_RandF() * 25.0f, false);
+    }
+}
+
+static void SFModBoss_SolarUpdate(void) {
+    bool mainArc = (gActors[6].obj.status == OBJ_ACTIVE) && (gActors[6].obj.id == OBJ_ACTOR_SO_PROMINENCE);
+    s32 n;
+
+    if (sBossDebug && ((gGameFrameCount % 30) == 0) && (gBosses[0].obj.id == OBJ_BOSS_SO_VULKAIN)) {
+        printf("[SFBoss] Solar: action %d/%d state %d count %d, arc %d, extra %d %d %d\n", gBosses[0].swork[0],
+               gBosses[0].swork[1], gBosses[0].state, gBosses[0].swork[11], mainArc, sArcs[0], sArcs[1], sArcs[2]);
+        fflush(stdout);
+    }
+
+    for (n = 0; n < SF_MAX_ARCS; n++) {
+        Actor* a;
+
+        if (sArcs[n] < 0) {
+            continue;
+        }
+        a = &gActors[sArcs[n]];
+        if ((a->obj.status != OBJ_ACTIVE) || (a->obj.id != OBJ_ACTOR_SO_PROMINENCE)) {
+            sArcs[n] = -1;
+            continue;
+        }
+        if (!mainArc) {
+            // the extra arcs end with the usual one
+            Object_Kill(&a->obj, a->sfxSource);
+            sArcs[n] = -1;
+        } else if (sArcAims[n]) {
+            // like the usual one, it follows Fox
+            Math_SmoothStepToF(&a->obj.pos.x, gPlayer[0].pos.x, 0.1f, 10.0f, 0.1f);
+            a->obj.rot.y = Math_RadToDeg(Math_Atan2F(gPlayer[0].pos.x - a->obj.pos.x, gPlayer[0].trueZpos - a->obj.pos.z));
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
  * The team in boss fights with fighters around: it takes them on (and still keeps out of the boss fight)
  * ------------------------------------------------------------------------------------------------ */
 
@@ -898,6 +1009,7 @@ void SFModBoss_NewPlaythrough(void) {
     sGrangaFightersSent = false;
     sSyPhaseB = false;
     sSyRespawn[1] = sSyRespawn[2] = 0;
+    sArcs[0] = sArcs[1] = sArcs[2] = -1;
 }
 
 void SFModBoss_OnNewActor(void* actorPtr) {
@@ -943,6 +1055,9 @@ void SFModBoss_Update(void) {
             break;
         case LEVEL_SECTOR_Y:
             SFModBoss_SectorYUpdate();
+            break;
+        case LEVEL_SOLAR:
+            SFModBoss_SolarUpdate();
             break;
         default:
             break;
