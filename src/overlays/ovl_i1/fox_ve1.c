@@ -6,6 +6,7 @@
 
 #include "global.h"
 #include "assets/ast_ve1_boss.h"
+#include "port/sfmod/SFModBoss.h" // @mod: difficulty
 
 typedef struct {
     /* 0x00 */ s16 unk_00;
@@ -497,6 +498,7 @@ void Venom1_80192AA4(Actor* this) {
 void Venom1_Ve1Pillar2_3_Init(Actor* this) {
     this->iwork[0] = this->obj.rot.x;
     this->obj.rot.x = 0.0f;
+    SFModBoss_Ve1PillarInit(this); // @mod: difficulty: all of them tall, more of them
 }
 
 void Venom1_Pillar2_3_Update(Actor* this) {
@@ -661,6 +663,7 @@ void Venom1_Ve1Pillar4_Update(Ve1Pillar4* this) {
 void Venom1_Ve1MonkeyStatue_Init(Ve1MonkeyStatue* this) {
     this->scale = -1.0f;
     this->obj.pos.y += 488.0f;
+    SFModBoss_Ve1StatueInit(this); // @mod: difficulty: larger statues
 }
 
 void Venom1_Ve1MonkeyStatue_Update(Ve1MonkeyStatue* this) {
@@ -688,6 +691,9 @@ void Venom1_Ve1MonkeyStatue_Update(Ve1MonkeyStatue* this) {
 }
 
 void Venom1_Ve1MonkeyStatue_Draw(Ve1MonkeyStatue* this) {
+    if (this->fwork[20] > 0.0f) { // @mod: difficulty: a larger statue (its hitbox too, see SFModBoss.c)
+        Matrix_Scale(gGfxMatrix, this->fwork[20], this->fwork[20], this->fwork[20], MTXF_APPLY);
+    }
     Matrix_Translate(gGfxMatrix, 0.0f, -488.0f, 0.0f, MTXF_APPLY);
     Animation_DrawSkeleton(0, aVe1MonkeyStatueSkel, this->vwork, NULL, NULL, this, &gIdentityMatrix);
 }

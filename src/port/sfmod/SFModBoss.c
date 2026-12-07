@@ -1444,6 +1444,158 @@ void SFModBoss_GorasSpin(void* bossPtr) {
     }
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * Venom 1: the running boss (Golemech) in the temple tunnel
+ *  the monkey statues on the sides of the tunnel are 10% (Hard 20%) larger (hitbox too)
+ *  50% (Hard 100%) more pillars that fall over when the boss jumps, and all of them tall: the short ones are tall
+ *  ones, and Medium every second, Hard every pillar gets a twin halfway to its neighbor behind it
+ * ------------------------------------------------------------------------------------------------ */
+
+static f32 sVe1StatueHitbox[40];
+static f32 sVe1StatueHitboxScale;
+static s32 sVe1Pillars;
+
+// copy a hitbox (count, then boxes of 6 values, rotated ones led by the marker and 3 angles) scaled by s
+static bool SFModBoss_ScaleHitbox(const f32* src, f32* dst, s32 maxFloats, f32 s) {
+    s32 count = (s32) src[0];
+    s32 i = 1;
+    s32 b;
+    s32 k;
+
+    dst[0] = src[0];
+    for (b = 0; b < count; b++) {
+        if (src[i] == HITBOX_ROTATED) {
+            if (i + 10 > maxFloats) {
+                return false;
+            }
+            for (k = 0; k < 4; k++) {
+                dst[i + k] = src[i + k];
+            }
+            i += 4;
+        }
+        if (i + 6 > maxFloats) {
+            return false;
+        }
+        for (k = 0; k < 6; k++) {
+            dst[i + k] = src[i + k] * s;
+        }
+        i += 6;
+    }
+    return true;
+}
+
+void SFModBoss_Ve1StatueInit(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    f32 s;
+
+    if (!SFModBoss_On() || (gCurrentLevel != LEVEL_VENOM_1)) {
+        return;
+    }
+    s = SFModBoss_Pick(1.0f, 1.1f, 1.2f);
+    // scaled around the origin 488 above its feet: the feet stay on the floor
+    a->fwork[20] = s;
+    a->obj.pos.y += 488.0f * (s - 1.0f);
+    if (sVe1StatueHitboxScale != s) {
+        f32* original = (f32*) a->info.hitbox;
+
+        if ((original == NULL) || !SFModBoss_ScaleHitbox(original, sVe1StatueHitbox, ARRAY_COUNT(sVe1StatueHitbox), s)) {
+            return;
+        }
+        sVe1StatueHitboxScale = s;
+    }
+    // (the statues' update writes the arms' angles into the hitbox they use)
+    a->info.hitbox = sVe1StatueHitbox;
+}
+
+void SFModBoss_Ve1PillarInit(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    Actor* prev = NULL;
+    f32 prevDz = 3000.0f;
+    s32 i;
+
+    if (!SFModBoss_On() || (gCurrentLevel != LEVEL_VENOM_1)) {
+        return;
+    }
+    if (a->obj.id == OBJ_ACTOR_VE1_PILLAR_2) {
+        // the short pillar (the tall one's model at half height) becomes a tall one
+        a->obj.id = OBJ_ACTOR_VE1_PILLAR_3;
+        Object_SetInfo(&a->info, a->obj.id);
+    }
+    if (a->iwork[10] != 0) {
+        return; // a twin
+    }
+    sVe1Pillars++;
+    if (!SFModGame_Hard() && (sVe1Pillars % 2)) {
+        return;
+    }
+    // the nearest pillar behind it (either side: the twin lies between it and that one)
+    for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+        Actor* b = &gActors[i];
+        f32 dz;
+
+        if ((b == a) || (b->obj.status == OBJ_FREE) || (b->iwork[10] != 0) ||
+            ((b->obj.id != OBJ_ACTOR_VE1_PILLAR_2) && (b->obj.id != OBJ_ACTOR_VE1_PILLAR_3))) {
+            continue;
+        }
+        dz = b->obj.pos.z - a->obj.pos.z;
+        if ((dz > 200.0f) && (dz < prevDz)) {
+            prevDz = dz;
+            prev = b;
+        }
+    }
+    if (prev == NULL) {
+        return;
+    }
+    for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+        Actor* t = &gActors[i];
+
+        if (t->obj.status != OBJ_FREE) {
+            continue;
+        }
+        Actor_Initialize(t);
+        t->obj.status = OBJ_ACTIVE;
+        t->obj.id = OBJ_ACTOR_VE1_PILLAR_3;
+        t->obj.pos.x = a->obj.pos.x;
+        t->obj.pos.y = a->obj.pos.y;
+        t->obj.pos.z = a->obj.pos.z + prevDz * 0.5f;
+        t->obj.rot.y = a->obj.rot.y;
+        t->iwork[0] = a->iwork[0]; // its delay when it falls
+        t->iwork[10] = 1;
+        Object_SetInfo(&t->info, t->obj.id);
+        Object_SetSfxSourceToPos(t->sfxSource, &t->obj.pos);
+        break;
+    }
+}
+
+static void SFModBoss_Venom1Update(void) {
+    s32 pillars = 0;
+    s32 twins = 0;
+    s32 falling = 0;
+    s32 statues = 0;
+    s32 i;
+
+    if (!sBossDebug || ((gGameFrameCount % 60) != 0)) {
+        return;
+    }
+    for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+        Actor* a = &gActors[i];
+
+        if (a->obj.status == OBJ_FREE) {
+            continue;
+        }
+        if ((a->obj.id == OBJ_ACTOR_VE1_PILLAR_2) || (a->obj.id == OBJ_ACTOR_VE1_PILLAR_3)) {
+            pillars++;
+            twins += (a->iwork[10] != 0);
+            falling += (a->state != 0);
+        } else if (a->obj.id == OBJ_ACTOR_VE1_MONKEY_STATUE) {
+            statues++;
+        }
+    }
+    printf("[SFBoss] Venom 1: boss state %d z %.0f, fox z %.0f, pillars %d (twins %d, falling %d), statues %d\n",
+           gBosses[0].state, gBosses[0].obj.pos.z, gPlayer[0].trueZpos, pillars, twins, falling, statues);
+    fflush(stdout);
+}
+
 // fox_ti.c
 extern s32* D_i5_801BBEF0;
 
@@ -1602,6 +1754,9 @@ void SFModBoss_Update(void) {
         case LEVEL_TITANIA:
             SFModBoss_TitaniaUpdate();
             break;
+        case LEVEL_VENOM_1:
+            SFModBoss_Venom1Update();
+            break;
         default:
             break;
     }
@@ -1643,8 +1798,8 @@ void SFModBoss_TestCheckpoint(void) {
         if (getenv("SFMOD_TEST_DUMP_OBJECTS") &&
             (((list[i].id >= OBJ_BOSS_START) && (list[i].id < OBJ_ITEM_START)) ||
              (atoi(getenv("SFMOD_TEST_DUMP_OBJECTS")) == 2))) {
-            printf("[SFBoss] level %d object %d: id %d z %.0f x %d y %d\n", gCurrentLevel, i, list[i].id, list[i].zPos1,
-                   list[i].xPos, list[i].yPos);
+            printf("[SFBoss] level %d object %d: id %d z %.0f x %d y %d rot %d %d %d\n", gCurrentLevel, i, list[i].id,
+                   list[i].zPos1, list[i].xPos, list[i].yPos, list[i].rot.x, list[i].rot.y, list[i].rot.z);
         }
         if (match && (objEnv != NULL) && (++found == nth)) {
             f32 back = (backEnv != NULL) ? atof(backEnv) : 1500.0f;
