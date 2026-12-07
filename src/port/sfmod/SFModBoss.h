@@ -85,6 +85,9 @@ float SFModBoss_GorgonBallSpeed(float speed);
 int32_t SFModBoss_GorgonLaserTime(int32_t frames);
 void SFModBoss_GorgonHit(void* boss, bool ballPhase);
 
+// Aquas
+int32_t SFModBoss_BacoonPearls(int32_t count);
+
 // Sector X
 void SFModBoss_SpyborgFaster(void* boss, int32_t kind, int32_t keyFrame);
 float SFModBoss_SpyborgFistTurn(void* boss, float step, bool left);

@@ -8,6 +8,7 @@
 #include "assets/ast_blue_marine.h"
 #include "assets/ast_aquas.h"
 #include "port/hooks/Events.h"
+#include "port/sfmod/SFModBoss.h" // @mod: difficulty
 // #include "prevent_bss_reordering2.h"
 
 const char D_i3_801C1A30[] = "プレイヤーのすべてをクリア \n"; // Clear of all players
@@ -3320,6 +3321,8 @@ void Aquas_AqBacoon_Update(AqBacoon* this) {
                                 i = 40;
                             }
                         }
+                        // @mod: difficulty: 50% (Hard 100%) more pearls (i + 1 of them)
+                        i = SFModBoss_BacoonPearls(i + 1) - 1;
                         spD4.x = D_i3_801C4308[73 + 3 * i7];
                         spD4.y = D_i3_801C4308[74 + 3 * i7];
                         spD4.z = D_i3_801C4308[75 + 3 * i7];

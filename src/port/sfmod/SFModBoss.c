@@ -1358,6 +1358,24 @@ static void SFModBoss_Area6Update(void) {
 }
 
 /* ------------------------------------------------------------------------------------------------
+ * Aquas: Bacoon - all the projectiles it spawns (the pearls from its two guns) +50% (Hard +100%)
+ * ------------------------------------------------------------------------------------------------ */
+
+int32_t SFModBoss_BacoonPearls(int32_t count) {
+    if (!SFModBoss_On()) {
+        return count;
+    }
+    count = (s32) (count * SFModBoss_Pick(1.0f, 1.5f, 2.0f) + 0.5f);
+    // leave room in the actor list for the rest of the fight
+    count = (count > 48) ? 48 : count;
+    if (sBossDebug) {
+        printf("[SFBoss] frame %d: Aquas: %d pearls\n", gGameFrameCount, count);
+        fflush(stdout);
+    }
+    return count;
+}
+
+/* ------------------------------------------------------------------------------------------------
  * The team in boss fights with fighters around: it takes them on (and still keeps out of the boss fight)
  * ------------------------------------------------------------------------------------------------ */
 
