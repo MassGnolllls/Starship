@@ -6,6 +6,8 @@
 
 #include "global.h"
 #include "assets/ast_bolse.h"
+#include "port/sfmod/SFModGame.h" // @mod
+#include "port/sfmod/SFModBoss.h" // @mod
 #include "prevent_bss_reordering.h"
 
 extern s32 dummy200;
@@ -231,6 +233,9 @@ void Bolse_UpdateEventHandler(ActorEvent* this) {
 
             for (i = 0; i < 6; i++) {
                 gStarWolfTeamAlive[i] = gSavedStarWolfTeamAlive[i];
+                if (SFModGame_StarWolfAlways() && (i < 4)) {
+                    gStarWolfTeamAlive[i] = true; // @mod: Hard - Star Wolf appears even after Fortuna
+                }
             }
 
         case 2:

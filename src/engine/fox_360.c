@@ -454,7 +454,7 @@ void ActorAllRange_SpawnStarWolf(void) {
             actor->aiType = i + AI360_WOLF;
             actor->aiIndex = sStarWolfSpawnTargets[i];
             gActors[actor->aiIndex].aiIndex = -1;
-            actor->health = 100;
+            actor->health = SFModGame_StarWolfHealth(); // @mod: difficulty (100 in the original)
             actor->drawShadow = true;
             actor->rot_0F4.y = 225.0f;
             actor->state = STATE360_0;
@@ -530,7 +530,8 @@ void ActorAllRange_UpdateStarWolfEvents(ActorAllRange* this) {
     if ((gAllRangeEventTimer > gAllRangeSpawnEvent) && (gStarWolfMsgTimer == 0)) {
         gAllRangeFrameCount++;
         for (i = AI360_FALCO, actor = &gActors[AI360_FALCO]; i <= AI360_ANDREW; i++, actor++) {
-            if ((actor->obj.status == OBJ_ACTIVE) && (actor->state == STATE360_2) && (actor->health < 70) &&
+            if ((actor->obj.status == OBJ_ACTIVE) && (actor->state == STATE360_2) &&
+                (actor->health < SFModGame_StarWolfFleeHealth()) && // @mod: difficulty (70 in the original)
                 (actor->timer_0C6 != 0) && (actor->dmgSource == AI360_FOX + 1)) {
                 if ((gActors[actor->aiIndex].state == STATE360_3) && (gActors[actor->aiIndex].aiType <= AI360_ANDREW)) {
                     gActors[actor->aiIndex].iwork[2] = AI360_FOX;

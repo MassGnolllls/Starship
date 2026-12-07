@@ -1,5 +1,6 @@
 #include "global.h"
 #include "port/sfmod/SFModVs.h"
+#include "port/sfmod/SFModGame.h"
 #include "assets/ast_corneria.h"
 #include "assets/ast_sector_x.h"
 #include "assets/ast_sector_y.h"
@@ -3190,9 +3191,11 @@ void Object_Update(void) {
     for (i = 0, actor = &gActors[0]; i < ARRAY_COUNT(gActors); i++, actor++) {
         if (actor->obj.status != OBJ_FREE) {
             actor->index = i;
+            SFModGame_SetShooter(i); // @mod: whose shots are spawned (difficulty)
             Actor_Update(actor);
         }
     }
+    SFModGame_SetShooter(-1); // @mod
 
     for (i = 0, item = &gItems[0]; i < ARRAY_COUNT(gItems); i++, item++) {
         if (item->obj.status != OBJ_FREE) {

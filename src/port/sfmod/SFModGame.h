@@ -1,8 +1,9 @@
 #pragma once
 
 /*
- * Main game of the mod: the setup screen of the "Main Game" card (mode, difficulty 1-7, expert mode,
- * mission practice settings), the state of the current playthrough, and the difficulty effects.
+ * Main game of the mod: the setup screen of the "Main Game" card (mode, difficulty Easy/Medium/Hard, expert
+ * mode, mission practice settings), the state of the current playthrough, and the general difficulty effects.
+ * The rules of the single bosses and missions are in SFModBoss.c.
  */
 
 #ifdef __cplusplus
@@ -33,10 +34,16 @@ typedef enum SFRunCharacter {
     SFRUN_CHARACTER_COUNT
 } SFRunCharacter;
 
+typedef enum SFDifficulty {
+    SFDIFF_EASY = 1, // the original game
+    SFDIFF_MEDIUM,
+    SFDIFF_HARD,
+} SFDifficulty;
+
 typedef struct SFRunState {
     bool active;          // a playthrough started from the setup screen is running
     int32_t mode;         // SFGameMode
-    int32_t difficulty;   // 1 (original) .. 7
+    int32_t difficulty;   // SFDifficulty
     bool expert;
     int32_t practiceMission; // index into the practice mission list
     int32_t practiceLaser;   // 0 single, 1 twin, 2 hyper
@@ -53,9 +60,13 @@ typedef struct SFRunState {
 
 extern SFRunState gSFRun;
 
-// difficulty 1..7 of what is being played right now (1 outside of the main game)
+// difficulty of what is being played right now (SFDIFF_EASY outside of the main game)
 int32_t SFModGame_Difficulty(void);
+bool SFModGame_Medium(void); // Medium or Hard
+bool SFModGame_Hard(void);
 const char* SFModGame_DifficultyName(int32_t level);
+// AI level 1-7 of an all-range actor (1: the original AI)
+int32_t SFModGame_AILevel(void* actor);
 
 // setup screen (the main menu's "Main Game" card)
 void SFModGame_MenuUpdate(void);
@@ -80,7 +91,27 @@ bool SFModGame_TestBoot(void);
 // difficulty effects
 uint16_t SFModGame_ScaleBossDamage(uint16_t damage);
 uint16_t SFModGame_ScaleActorDamage(void* actor, int32_t sourceId, uint16_t damage);
-void SFModGame_OnEnemyLaser(int32_t objId, float xPos, float yPos, float zPos, float speed);
+// Star Wolf: health at the start, below which a hit pilot gives up his target, and for the radio's shield bar
+int32_t SFModGame_StarWolfHealth(void);
+int32_t SFModGame_StarWolfFleeHealth(void);
+float SFModGame_StarWolfShieldBar(int32_t health);
+// Star Wolf appears in every mission it can appear in (Hard)
+bool SFModGame_StarWolfAlways(void);
+
+// Enemy fire. Object_Update tells which actor updates (-1: none or a boss); the shot functions of fox_effect.c
+// report every shot they spawn (the effect they set up and how to fire it again).
+void SFModGame_SetShooter(int32_t actorIndex);
+void SFModGame_OnShotAimed(void* effect, int32_t objId, float x, float y, float z, float speed, bool atCamera);
+void SFModGame_OnShotVel(void* effect, int32_t objId, float x, float y, float z, float xRot, float yRot, float zRot,
+                         float unkX, float unkY, float unkZ, float xVel, float yVel, float zVel, float scale2);
+void SFModGame_OnShotMtx(void* effect, int32_t objId, void* pos, void* rot, void* arg3, void* arg4, float scale2);
+// event actors: the script table (asset path) of the level, called when an actor reads its script
+void SFModGame_OnEventScript(void* actor, const char* scriptTable);
+// event actors: shooting actions that don't go through the shot functions (blue energy balls, rings)
+void SFModGame_OnEventShotAction(void* actor, int32_t action);
+// a copy of the shot effect (Hard: twice as many bullets), turned by yawOffset degrees
+void SFModGame_DoubleShot(void* effect, float yawOffset);
+
 void SFModGame_Update(void); // once per game frame while playing
 // Game_SetGameState faded all sounds out / Play_InitLevel: the sounds of a level the mod started
 void SFModGame_OnSoundsFadedOut(void);
@@ -89,9 +120,9 @@ void SFModGame_AdjustAllRange(void* actor, float* fireChance, uint8_t* fireMask,
 bool SFModGame_ActorHasTwinLaser(void* actor);
 // boss fights: the team stays out of the way (OBJ_ACTOR_TEAM_BOSS, after its action was chosen)
 void SFModGame_TeamBossHold(void* actor);
-// all-range dogfights: the team and Star Wolf pick whom to fight (from level 2 on)
+// all-range dogfights: the team and Star Wolf pick whom to fight (Medium and Hard)
 void SFModGame_StoryTargets(void* actor);
-// damage the team takes (from level 2 on less, the higher the level)
+// damage the team takes (Medium and Hard: less, like better pilots)
 int32_t SFModGame_ScaleTeamDamage(int32_t damage);
 // new AI for a chasing all-range actor: true when it flies this actor (fire 0/1, move SFAIActorMove)
 bool SFModGame_StoryAI(void* actor, bool fighting, int32_t* fire, int32_t* move);

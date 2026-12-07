@@ -7,6 +7,7 @@
 #include "prevent_bss_reordering.h"
 #include "global.h"
 #include "port/sfmod/SFModVs.h"
+#include "port/sfmod/SFModGame.h"
 #include "assets/ast_allies.h"
 #include "assets/ast_corneria.h"
 #include "assets/ast_meteo.h"
@@ -825,9 +826,9 @@ void Radio_Draw(void) {
                 (gCurrentRadioPortrait != RCID_1000)) {
                 if (CVarGetInteger("gRadioCommBox.expand", 0) == 1) {
                     HUD_TeamShields_Draw(OTRGetRectDimensionFromLeftEdgeOverride(22.0f), 165.0f,
-                                         gActors[idx].health * 2.55f);
+                                         SFModGame_StarWolfShieldBar(gActors[idx].health)); // @mod: difficulty
                 } else {
-                    HUD_TeamShields_Draw(22.0f, 165.0f, gActors[idx].health * 2.55f);
+                    HUD_TeamShields_Draw(22.0f, 165.0f, SFModGame_StarWolfShieldBar(gActors[idx].health)); // @mod
                 }
             }
         }

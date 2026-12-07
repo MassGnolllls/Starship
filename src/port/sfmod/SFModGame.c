@@ -2,19 +2,25 @@
 #include <stdlib.h>
 #include <string.h>
 #include "SFModGame.h"
+#include "SFModBoss.h"
 #include "SFModAI.h"
+#include "SFModScript.h"
 #include "SFMod.h"
 #include "global.h"
 
 /*
- * Main game: setup screen, playthrough state and the difficulty levels.
+ * Main game: setup screen, playthrough state and the general rules of the difficulties.
  *
- * Difficulty 1 is the original game. Every level above it adds (k = level - 1):
- *  - bosses (and Star Wolf) take 1 / (1 + 0.2 k) of the damage, which is +20% health per level
- *  - aimed enemy lasers come with extra lasers fanned out around them
- *  - enemies that never shoot in the original start shooting, the others shoot more
- *  - more enemy fighters (copies fly next to the originals)
- *  - dogfight enemies (Star Wolf, Katina, Fortuna, ...) aim, turn and fire better
+ * Easy is the original game. Medium and Hard (the rules of the single bosses and missions are in SFModBoss.c):
+ *  - bosses have +50% / +100% health (they take 1/1.5 or 1/2 of the damage)
+ *  - Star Wolf flies with AI level 4 / 7 and has the shields Fox has with three gold rings (383 instead of 100);
+ *    the team flies on the same level as Star Wolf (and takes less damage, like better pilots)
+ *  - regular enemies in the dogfights fly with AI level 7
+ *  - enemies that shoot in the original shoot twice as fast: every shot comes once more after half the time
+ *    since the enemy's previous shot. Hard: every bullet gets a second one, fanned out a little
+ *  - enemies that never shoot in the original shoot at Fox (Hard: twice as often, with two bullets)
+ *  - Hard: Star Wolf appears in every mission it can appear in (Bolse even after it was beaten in Fortuna)
+ *  - Medium/Hard: Venom via Area 6 is Venom 1 with its boss, then Star Wolf, then the real Andross
  * The player's own damage and wings are never touched.
  *
  * Every named pilot gets a personality for the whole playthrough (the same ones the VS CPUs use),
@@ -27,13 +33,15 @@ extern void Option_SFMod_StartMainGame(void);
 extern void Option_SFMod_StartLevel(s32 level);
 // fox_effect.c
 extern void func_effect_8007E6B8(Effect* this, u32 objId, f32 xPos, f32 yPos, f32 zPos, f32 speed);
+extern void func_effect_80083D2C(f32 xPos, f32 yPos, f32 zPos, f32 srcZ);
+// fox_enmy2.c
+extern void ActorEvent_SpawnEffect374(f32 xPos, f32 yPos, f32 zPos);
 
 SFRunState gSFRun;
 static bool sStoryAIDebug = false;
+static bool sFireDebug = false;
 
-static const char* sDifficultyNames[7] = {
-    "EASIEST", "VERY EASY", "EASY", "MEDIUM", "HARD", "VERY HARD", "HARDEST",
-};
+static const char* sDifficultyNames[3] = { "EASY", "MEDIUM", "HARD" };
 
 static const char* sModeNames[SFGAME_MODE_COUNT] = { "STORY", "GAUNTLET", "MISSION PRACTICE" };
 
@@ -61,17 +69,21 @@ static s32 SFModGame_RoundRandom(f32 v) {
 
 int32_t SFModGame_Difficulty(void) {
     if (!gSFRun.active || gVersusMode || (gCurrentLevel == LEVEL_TRAINING)) {
-        return 1;
+        return SFDIFF_EASY;
     }
-    return CLAMP(gSFRun.difficulty, 1, 7);
+    return CLAMP(gSFRun.difficulty, SFDIFF_EASY, SFDIFF_HARD);
 }
 
-static f32 SFModGame_K(void) {
-    return (f32) (SFModGame_Difficulty() - 1);
+bool SFModGame_Medium(void) {
+    return SFModGame_Difficulty() >= SFDIFF_MEDIUM;
+}
+
+bool SFModGame_Hard(void) {
+    return SFModGame_Difficulty() >= SFDIFF_HARD;
 }
 
 const char* SFModGame_DifficultyName(int32_t level) {
-    return sDifficultyNames[CLAMP(level, 1, 7) - 1];
+    return sDifficultyNames[CLAMP(level, SFDIFF_EASY, SFDIFF_HARD) - 1];
 }
 
 static u32 sSeedOverride = 0; // tests only
@@ -88,7 +100,8 @@ static void SFModGame_NewPlaythrough(void) {
     gSFRun.gauntletIndex = 0;
     gSFRun.gauntletCount = 0;
     if (gSFRun.mode == SFGAME_GAUNTLET) {
-        // Corneria first, Venom (the long way: Venom 1, Star Wolf, the real Andross) last, the rest shuffled
+        // Corneria first, Venom last, the rest shuffled. Easy: Venom 2 as in the original (Star Wolf, then
+        // Andross); Medium and Hard: the long way (Venom 1, Star Wolf, the real Andross)
         static const s32 sMiddle[] = {
             LEVEL_METEO,   LEVEL_FORTUNA, LEVEL_KATINA,  LEVEL_AQUAS,    LEVEL_SECTOR_X, LEVEL_SOLAR, LEVEL_SECTOR_Y,
             LEVEL_ZONESS,  LEVEL_TITANIA, LEVEL_MACBETH, LEVEL_SECTOR_Z, LEVEL_BOLSE,    LEVEL_AREA_6,
@@ -108,7 +121,8 @@ static void SFModGame_NewPlaythrough(void) {
         for (n = 0; n < ARRAY_COUNT(order); n++) {
             gSFRun.gauntlet[gSFRun.gauntletCount++] = order[n];
         }
-        gSFRun.gauntlet[gSFRun.gauntletCount++] = LEVEL_VENOM_1;
+        gSFRun.gauntlet[gSFRun.gauntletCount++] =
+            (gSFRun.difficulty >= SFDIFF_MEDIUM) ? LEVEL_VENOM_1 : LEVEL_VENOM_2;
         printf("[SFGame] gauntlet:");
         for (n = 0; n < gSFRun.gauntletCount; n++) {
             printf(" %d", gSFRun.gauntlet[n]);
@@ -117,7 +131,10 @@ static void SFModGame_NewPlaythrough(void) {
     }
     gSFRun.active = true;
     sStoryAIDebug = getenv("SFMOD_DEBUG_STORYAI") != NULL;
-    printf("[SFGame] new %s, difficulty %d, expert %d\n", sModeNames[gSFRun.mode], gSFRun.difficulty, gSFRun.expert);
+    sFireDebug = getenv("SFMOD_DEBUG_FIRE") != NULL;
+    SFModBoss_NewPlaythrough();
+    printf("[SFGame] new %s, difficulty %s, expert %d\n", sModeNames[gSFRun.mode],
+           SFModGame_DifficultyName(gSFRun.difficulty), gSFRun.expert);
     fflush(stdout);
 }
 
@@ -187,15 +204,37 @@ static bool SFModGame_IsAlly(s32 aiType) {
     return ((aiType >= AI360_FALCO) && (aiType <= AI360_PEPPY)) || (aiType == AI360_KATT) || (aiType == AI360_BILL);
 }
 
+// Easy: the original AI. Medium: Star Wolf and the team on level 4, Hard on 7; the other dogfighters on 7
+// (tough fighters of the missions, SFModBoss.c, count as Star Wolf).
+int32_t SFModGame_AILevel(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    s32 d = SFModGame_Difficulty();
+
+    if (d <= SFDIFF_EASY) {
+        return 1;
+    }
+    if (SFModGame_IsStarWolf(a->aiType) || SFModGame_IsAlly(a->aiType) || SFModBoss_IsToughFighter(a)) {
+        return (d >= SFDIFF_HARD) ? 7 : 4;
+    }
+    return 7;
+}
+
 /* ------------------------------------------------------------------------------------------------
- * Damage scaling: +20% health per level for bosses and Star Wolf
+ * Bosses: +50% (Medium) / +100% (Hard) health. Star Wolf: the shields of Fox with three gold rings.
  * ------------------------------------------------------------------------------------------------ */
 
 uint16_t SFModGame_ScaleBossDamage(uint16_t damage) {
-    f32 factor = 1.0f / (1.0f + 0.2f * SFModGame_K());
+    f32 factor;
 
-    if (factor >= 0.999f) {
-        return damage;
+    switch (SFModGame_Difficulty()) {
+        case SFDIFF_MEDIUM:
+            factor = 1.0f / 1.5f;
+            break;
+        case SFDIFF_HARD:
+            factor = 0.5f;
+            break;
+        default:
+            return damage;
     }
     if (damage == 31) {
         // Aquas checks this exact value for charged shots: let some of them not count instead
@@ -207,41 +246,223 @@ uint16_t SFModGame_ScaleBossDamage(uint16_t damage) {
 uint16_t SFModGame_ScaleActorDamage(void* actorPtr, int32_t sourceId, uint16_t damage) {
     Actor* actor = (Actor*) actorPtr;
 
-    if ((actor->obj.id == OBJ_ACTOR_ALLRANGE) && SFModGame_IsStarWolf(actor->aiType) && (sourceId < 4)) {
-        return SFModGame_ScaleBossDamage(damage);
-    }
-    // the missiles in Sector Z are as tough as a boss (whoever shoots at them)
-    if ((actor->obj.id == OBJ_ACTOR_ALLRANGE) && (actor->aiType == AI360_MISSILE)) {
+    // parts of bosses that are actors (SFModBoss.c knows them)
+    if (SFModBoss_ActorIsBossPart(actor)) {
         return SFModGame_ScaleBossDamage(damage);
     }
     return damage;
 }
 
+int32_t SFModGame_StarWolfHealth(void) {
+    return SFModGame_Medium() ? 383 : 100;
+}
+
+int32_t SFModGame_StarWolfFleeHealth(void) {
+    // in the original a pilot hit below 70 of 100 gives up his target
+    return (SFModGame_StarWolfHealth() * 70) / 100;
+}
+
+float SFModGame_StarWolfShieldBar(int32_t health) {
+    return health * 255.0f / SFModGame_StarWolfHealth();
+}
+
+bool SFModGame_StarWolfAlways(void) {
+    return SFModGame_Hard();
+}
+
 /* ------------------------------------------------------------------------------------------------
- * Enemy fire
+ * Enemy fire (Medium and Hard)
+ *
+ * Every shot an actor fires through the shot functions of fox_effect.c is reported here (Object_Update
+ * tells which actor is updating). It comes once more after half the time since the actor's previous shot
+ * (the first one after 20 frames), from where the actor is then: twice as fast. Hard: every bullet gets a
+ * second one, turned a few degrees to the side. Bosses' own shots are left to SFModBoss.c.
+ * Enemies that never shoot in the original (event actors whose script has no shooting action, and a list
+ * of other enemies) fire aimed lasers at Fox while in front of him.
  * ------------------------------------------------------------------------------------------------ */
 
-static void SFModGame_SpawnFannedLaser(s32 objId, f32 x, f32 y, f32 z, f32 speed, f32 yawOff, f32 pitchOff) {
+#define SFGAME_ACTORS ARRAY_COUNT(gActors)
+
+static s32 sPrevStatus[SFGAME_ACTORS];
+static u32 sSerial[SFGAME_ACTORS]; // which actor uses the slot (replays of a dead actor's shots are dropped)
+static u32 sNextSerial = 1;
+static bool sTwinLaser[SFGAME_ACTORS];
+static s32 sBombs[SFGAME_ACTORS];
+static s32 sMaxHealth[SFGAME_ACTORS];
+static s32 sBombTimer[SFGAME_ACTORS];
+
+typedef enum {
+    SFSYNTH_NO,      // shoots in the original, or isn't an enemy that could shoot
+    SFSYNTH_YES,     // an enemy that never shoots in the original
+    SFSYNTH_PENDING, // event actor: decided once its script told what it is
+} SFSynth;
+
+static s32 sSynth[SFGAME_ACTORS];
+static s32 sSynthTimer[SFGAME_ACTORS];
+static u32 sScriptActions[SFGAME_ACTORS];
+static u32 sScriptSerial[SFGAME_ACTORS]; // sScriptActions belongs to this actor
+static s32 sLastShot[SFGAME_ACTORS];     // frame of the actor's last volley
+static s32 sShotGap[SFGAME_ACTORS];      // frames between its last two volleys (0: unknown)
+static s32 sFanSide[SFGAME_ACTORS];
+static bool sFiredOwn[SFGAME_ACTORS];    // has fired on its own (a shooter of the original)
+
+typedef enum {
+    SFSHOOT_OWN,      // the actor's own update
+    SFSHOOT_REPLAY,   // a shot fired once more by the mod
+    SFSHOOT_NEW,      // a shot of an enemy that never shoots in the original
+} SFShootContext;
+
+static s32 sShotActor = -1;
+static s32 sShotContext = SFSHOOT_OWN;
+
+static void SFModGame_TrackActor(s32 i);
+
+typedef enum {
+    SFREPLAY_AIMED,
+    SFREPLAY_AIMED_CAM,
+    SFREPLAY_VEL,
+    SFREPLAY_MTX,
+    SFREPLAY_BALLS, // event action 4: blue energy balls
+    SFREPLAY_RING,  // event action 19: ring of shots
+} SFReplayKind;
+
+typedef struct {
+    u32 serial; // 0: free
+    s16 actor;
+    s16 kind;
+    s32 objId;
+    s32 timer;
+    Vec3f offset; // where the shot came out, relative to the shooter
+    Vec3f rot;
+    Vec3f unk;
+    Vec3f vel;
+    Vec3f arg4;
+    f32 speed;
+    f32 scale2;
+} SFShotReplay;
+
+#define SF_REPLAYS 128
+static SFShotReplay sReplays[SF_REPLAYS];
+static s32 sFireStats[4]; // own shots, replays, new shooters' shots, extra bullets (debug)
+
+// fox_enmy2.c shooting actions of event scripts
+#define SF_EVACT_SHOOTING                                                                                        \
+    ((1u << EVACT_1) | (1u << EVACT_2) | (1u << EVACT_4) | (1u << EVACT_5) | (1u << EVACT_6) | (1u << EVACT_7) | \
+     (1u << EVACT_8) | (1u << EVACT_16) | (1u << EVACT_17) | (1u << EVACT_19))
+
+// enemies among the event actors (creatures, fighters, vehicles, turrets - no rocks, mines, walls, missiles)
+static bool SFModGame_IsEnemyEvent(s32 eventType) {
+    switch (eventType) {
+        case EVID_VENOM_FIGHTER_1:
+        case EVID_VENOM_FIGHTER_2:
+        case EVID_VENOM_FIGHTER_3:
+        case EVID_SPY_EYE:
+        case EVID_GRANGA_FIGHTER_1:
+        case EVID_GRANGA_FIGHTER_2:
+        case EVID_FIREBIRD:
+        case EVID_VENOM_TANK:
+        case EVID_TRIPOD:
+        case EVID_ATTACKER_1:
+        case EVID_ATTACKER_2:
+        case EVID_ATTACKER_3:
+        case EVID_COMMANDER:
+        case EVID_SPIDER:
+        case EVID_SX_SPY_EYE:
+        case EVID_SX_CANINE:
+        case EVID_SX_WATCH_POST:
+        case EVID_A6_HARLOCK_FRIGATE:
+        case EVID_TI_BOMBER:
+        case EVID_SX_BORZOI_FIGHTER:
+        case EVID_ZO_PATROL_BOAT:
+        case EVID_GAMMA_ON:
+        case EVID_GAMMA_OFF:
+        case EVID_ME_ROCK_GULL:
+        case EVID_ME_FLIP_BOT:
+        case EVID_ZO_BIRD:
+        case EVID_AQ_OYSTER:
+        case EVID_AQ_STARFISH:
+        case EVID_SX_WARP_ENMY:
+        case EVID_KILLER_BEE:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// event actors that shoot in their own code (not through their script)
+static bool SFModGame_EventShootsNatively(s32 eventType) {
+    switch (eventType) {
+        case EVID_CRUISER_GUN:
+        case EVID_SY_LASER_TURRET:
+        case EVID_MA_LASER_TURRET:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// other enemies that never shoot in the original
+static bool SFModGame_IsSilentEnemy(s32 objId) {
+    switch (objId) {
+        case OBJ_ACTOR_CO_GARUDA_1:
+        case OBJ_ACTOR_CO_GARUDA_2:
+        case OBJ_ACTOR_CO_GARUDA_3:
+        case OBJ_ACTOR_CO_SKIBOT:
+        case OBJ_ACTOR_TI_DESERT_CRAWLER:
+        case OBJ_ACTOR_TI_RASCO:
+        case OBJ_ACTOR_ZO_BIRD:
+        case OBJ_ACTOR_ZO_DODORA:
+        case OBJ_ACTOR_ZO_FISH:
+        case OBJ_ACTOR_ZO_Z_GULL:
+        case OBJ_ACTOR_ZO_SHRIMP:
+        case OBJ_ACTOR_ZO_OBNEMA:
+        case OBJ_ACTOR_AQ_ANGLERFISH:
+        case OBJ_ACTOR_AQ_GAROA:
+        case OBJ_ACTOR_AQ_SCULPIN:
+        case OBJ_ACTOR_AQ_SPINDLYFISH:
+        case OBJ_ACTOR_AQ_JELLYFISH:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// does this actor's fire count as an enemy's (allies and dogfighters have their own rules, bosses' parts too)
+static bool SFModGame_ShooterCounts(Actor* a) {
+    if ((a->obj.id == OBJ_ACTOR_ALLRANGE) || (a->obj.id == OBJ_ACTOR_TEAM_BOSS) ||
+        (a->obj.id == OBJ_ACTOR_TEAM_ARWING) || (a->obj.id == OBJ_ACTOR_CUTSCENE)) {
+        return false;
+    }
+    return !SFModBoss_ActorHasOwnFireRules(a);
+}
+
+void SFModGame_SetShooter(int32_t actorIndex) {
+    sShotActor = actorIndex;
+    sShotContext = SFSHOOT_OWN;
+}
+
+// Hard: a second bullet next to this one, turned yawOffset degrees around its own way up
+void SFModGame_DoubleShot(void* effectPtr, float yawOffset) {
+    Effect* e = (Effect*) effectPtr;
     s32 i;
 
     for (i = ARRAY_COUNT(gEffects) - 1; i >= 0; i--) {
         if (gEffects[i].obj.status == OBJ_FREE) {
-            Effect* e = &gEffects[i];
+            Effect* d = &gEffects[i];
             f32 vx;
             f32 vy;
             f32 vz;
-            f32 c = cosf(yawOff * M_DTOR);
-            f32 s = sinf(yawOff * M_DTOR);
+            f32 c = cosf(yawOffset * M_DTOR);
+            f32 s = sinf(yawOffset * M_DTOR);
+            f32 pitch = (SFModGame_RandF() - 0.5f) * 3.0f;
             f32 len;
 
-            Matrix_Push(&gCalcMatrix);
-            func_effect_8007E6B8(e, objId, x, y, z, speed);
-            Matrix_Pop(&gCalcMatrix);
-
+            memcpy(d, e, sizeof(Effect));
+            d->index = i;
             // turn the shot's own velocity (the path velocity is added on top of it)
-            vx = e->vel.x - gPathVelX;
-            vy = e->vel.y - gPathVelY;
-            vz = e->vel.z + gPathVelZ;
+            vx = d->vel.x - gPathVelX;
+            vy = d->vel.y - gPathVelY;
+            vz = d->vel.z + gPathVelZ;
             len = sqrtf(SQ(vx) + SQ(vy) + SQ(vz));
             {
                 f32 nx = vx * c + vz * s;
@@ -250,156 +471,282 @@ static void SFModGame_SpawnFannedLaser(s32 objId, f32 x, f32 y, f32 z, f32 speed
                 vx = nx;
                 vz = nz;
             }
-            vy += len * sinf(pitchOff * M_DTOR);
-            e->vel.x = vx + gPathVelX;
-            e->vel.y = vy + gPathVelY;
-            e->vel.z = vz - gPathVelZ;
-            e->obj.rot.y += yawOff;
-            e->obj.rot.x -= pitchOff;
+            vy += len * sinf(pitch * M_DTOR);
+            d->vel.x = vx + gPathVelX;
+            d->vel.y = vy + gPathVelY;
+            d->vel.z = vz - gPathVelZ;
+            d->obj.rot.y += yawOffset;
+            d->obj.rot.x -= pitch;
+            sFireStats[3]++;
             break;
         }
     }
 }
 
-// Called by Effect_EnemyLaser after it fired an aimed laser
-void SFModGame_OnEnemyLaser(int32_t objId, float xPos, float yPos, float zPos, float speed) {
-    f32 k = SFModGame_K();
-    s32 extra;
+// an aimed laser at Fox, turned yawOffset degrees (Star Wolf's bomb burst)
+static void SFModGame_FannedLaser(f32 x, f32 y, f32 z, f32 yawOffset) {
     s32 i;
 
-    if ((k <= 0.0f) || (objId != OBJ_EFFECT_ENEMY_LASER_1)) {
+    for (i = ARRAY_COUNT(gEffects) - 1; i >= 0; i--) {
+        if (gEffects[i].obj.status == OBJ_FREE) {
+            Matrix_Push(&gCalcMatrix);
+            func_effect_8007E6B8(&gEffects[i], OBJ_EFFECT_ENEMY_LASER_1, x, y, z, gEnemyShotSpeed);
+            Matrix_Pop(&gCalcMatrix);
+            if (yawOffset != 0.0f) {
+                // the copy is turned, the original goes away again
+                SFModGame_DoubleShot(&gEffects[i], yawOffset);
+                Object_Kill(&gEffects[i].obj, gEffects[i].sfxSource);
+            }
+            break;
+        }
+    }
+}
+
+static f32 SFModGame_FanYaw(s32 i) {
+    sFanSide[i] ^= 1;
+    return (sFanSide[i] ? 1.0f : -1.0f) * (4.0f + SFModGame_RandF() * 2.0f);
+}
+
+// a shot of the actor sShotActor was just set up: the rest of the rules (true: replay it)
+static SFShotReplay* SFModGame_ShotFired(void* effect) {
+    s32 i = sShotActor;
+    Actor* a;
+    s32 gap;
+    s32 n;
+
+    if ((i < 0) || (i >= SFGAME_ACTORS) || !gSFRun.active || gVersusMode || !SFModGame_Medium()) {
+        return NULL;
+    }
+    SFModGame_TrackActor(i);
+    a = &gActors[i];
+    if (!SFModGame_ShooterCounts(a)) {
+        return NULL;
+    }
+    if (sShotContext == SFSHOOT_OWN) {
+        sSynth[i] = SFSYNTH_NO; // it does shoot on its own
+        sFiredOwn[i] = true;
+        sFireStats[0]++;
+    }
+    if (SFModGame_Hard() && (effect != NULL)) {
+        SFModGame_DoubleShot(effect, SFModGame_FanYaw(i));
+    }
+    if (sShotContext != SFSHOOT_OWN) {
+        return NULL;
+    }
+    // twice as fast: the same shot once more, half the time since the actor's previous volley later
+    if (sLastShot[i] != gGameFrameCount) {
+        sShotGap[i] = (sLastShot[i] != 0) ? (gGameFrameCount - sLastShot[i]) : 0;
+        sLastShot[i] = gGameFrameCount;
+    }
+    gap = sShotGap[i];
+    if ((gap <= 0) || (gap > 160)) {
+        gap = 40;
+    }
+    gap = CLAMP(gap, 6, 120);
+    for (n = 0; n < SF_REPLAYS; n++) {
+        if (sReplays[n].serial == 0) {
+            SFShotReplay* r = &sReplays[n];
+
+            memset(r, 0, sizeof(*r));
+            r->serial = sSerial[i];
+            r->actor = i;
+            r->timer = gap / 2;
+            return r;
+        }
+    }
+    return NULL;
+}
+
+void SFModGame_OnShotAimed(void* effect, int32_t objId, float x, float y, float z, float speed, bool atCamera) {
+    SFShotReplay* r = SFModGame_ShotFired(effect);
+
+    if (r != NULL) {
+        Actor* a = &gActors[r->actor];
+
+        r->kind = atCamera ? SFREPLAY_AIMED_CAM : SFREPLAY_AIMED;
+        r->objId = objId;
+        r->offset.x = x - a->obj.pos.x;
+        r->offset.y = y - a->obj.pos.y;
+        r->offset.z = z - a->obj.pos.z;
+        r->speed = speed;
+    }
+}
+
+void SFModGame_OnShotVel(void* effect, int32_t objId, float x, float y, float z, float xRot, float yRot, float zRot,
+                         float unkX, float unkY, float unkZ, float xVel, float yVel, float zVel, float scale2) {
+    SFShotReplay* r = SFModGame_ShotFired(effect);
+
+    if (r != NULL) {
+        Actor* a = &gActors[r->actor];
+
+        r->kind = SFREPLAY_VEL;
+        r->objId = objId;
+        r->offset.x = x - a->obj.pos.x;
+        r->offset.y = y - a->obj.pos.y;
+        r->offset.z = z - a->obj.pos.z;
+        r->rot.x = xRot;
+        r->rot.y = yRot;
+        r->rot.z = zRot;
+        r->unk.x = unkX;
+        r->unk.y = unkY;
+        r->unk.z = unkZ;
+        r->vel.x = xVel;
+        r->vel.y = yVel;
+        r->vel.z = zVel;
+        r->scale2 = scale2;
+    }
+}
+
+void SFModGame_OnShotMtx(void* effect, int32_t objId, void* pos, void* rot, void* arg3, void* arg4, float scale2) {
+    SFShotReplay* r = SFModGame_ShotFired(effect);
+
+    if (r != NULL) {
+        Actor* a = &gActors[r->actor];
+        Vec3f* p = (Vec3f*) pos;
+
+        r->kind = SFREPLAY_MTX;
+        r->objId = objId;
+        r->offset.x = p->x - a->obj.pos.x;
+        r->offset.y = p->y - a->obj.pos.y;
+        r->offset.z = p->z - a->obj.pos.z;
+        r->rot = *(Vec3f*) rot;
+        r->unk = *(Vec3f*) arg3;
+        r->arg4 = *(Vec3f*) arg4;
+        r->scale2 = scale2;
+    }
+}
+
+// event action 4 (blue energy balls) or 19 (ring of shots), from where the actor is (extra: the second one, Hard)
+static void SFModGame_EventShot(Actor* a, s32 kind, bool extra) {
+    f32 x = extra ? 60.0f : 0.0f;
+
+    if (kind == SFREPLAY_BALLS) {
+        ActorEvent_SpawnEffect374(a->obj.pos.x + x, a->obj.pos.y - 20.0f, a->obj.pos.z);
+    } else {
+        func_effect_80083D2C(a->obj.pos.x + x, a->obj.pos.y + (extra ? 60.0f : 0.0f), a->obj.pos.z, 40.0f);
+    }
+    if (extra) {
+        sFireStats[3]++;
+    }
+}
+
+// ActorEvent_ProcessActions: the actor (sShotActor) just fired with action 4 or 19
+void SFModGame_OnEventShotAction(void* actorPtr, int32_t action) {
+    Actor* a = (Actor*) actorPtr;
+    s32 kind = (action == EVACT_4) ? SFREPLAY_BALLS : SFREPLAY_RING;
+    SFShotReplay* r = SFModGame_ShotFired(NULL);
+
+    if (r != NULL) {
+        r->kind = kind;
+    }
+    if (SFModGame_Hard() && SFModGame_ShooterCounts(a)) {
+        SFModGame_EventShot(a, kind, true);
+    }
+}
+
+void SFModGame_OnEventScript(void* actorPtr, const char* scriptTable) {
+    Actor* a = (Actor*) actorPtr;
+    s32 i = a->index;
+
+    if ((i < 0) || (i >= SFGAME_ACTORS) || !gSFRun.active) {
         return;
     }
-    extra = SFModGame_RoundRandom(k * 0.33f); // level 7: 2 extra lasers
-    for (i = 0; i < extra; i++) {
-        f32 side = (i & 1) ? -1.0f : 1.0f;
-        f32 spread = 3.0f + 2.0f * (i / 2) + SFModGame_RandF() * 2.0f;
-
-        SFModGame_SpawnFannedLaser(objId, xPos, yPos, zPos, speed, side * spread,
-                                   (SFModGame_RandF() - 0.5f) * 3.0f);
+    SFModGame_TrackActor(i);
+    if (sScriptSerial[i] == sSerial[i]) {
+        return;
     }
+    sScriptSerial[i] = sSerial[i];
+    sScriptActions[i] = SFModScript_Actions(scriptTable, a->aiType);
 }
 
-/* ------------------------------------------------------------------------------------------------
- * Per-frame effects
- * ------------------------------------------------------------------------------------------------ */
+static void SFModGame_FireReplays(void) {
+    s32 n;
 
-#define SFGAME_ACTORS ARRAY_COUNT(gActors)
+    for (n = 0; n < SF_REPLAYS; n++) {
+        SFShotReplay* r = &sReplays[n];
+        Actor* a;
+        Vec3f p;
 
-static s32 sPrevStatus[SFGAME_ACTORS];
-static bool sShooter[SFGAME_ACTORS];
-static bool sIsClone[SFGAME_ACTORS];
-static s32 sShootTimer[SFGAME_ACTORS];
-static bool sTwinLaser[SFGAME_ACTORS];
-static s32 sBombs[SFGAME_ACTORS];
-static s32 sMaxHealth[SFGAME_ACTORS];
-static s32 sBombTimer[SFGAME_ACTORS];
-
-// enemy fighters of the levels: they may get copies and may shoot more
-static bool SFModGame_IsEnemyFighter(s32 eventType) {
-    switch (eventType) {
-        case EVID_VENOM_FIGHTER_1:
-        case EVID_VENOM_FIGHTER_2:
-        case EVID_VENOM_FIGHTER_3:
-        case EVID_GRANGA_FIGHTER_1:
-        case EVID_GRANGA_FIGHTER_2:
-        case EVID_FIREBIRD:
-        case EVID_ATTACKER_1:
-        case EVID_ATTACKER_2:
-        case EVID_ATTACKER_3:
-        case EVID_SX_CANINE:
-        case EVID_SX_BORZOI_FIGHTER:
-        case EVID_TI_BOMBER:
-        case EVID_KILLER_BEE:
-        case EVID_ME_ROCK_GULL:
-        case EVID_ZO_BIRD:
-            return true;
-        default:
-            return false;
-    }
-}
-
-// other enemies that may start shooting
-static bool SFModGame_IsEnemyShooter(s32 eventType) {
-    switch (eventType) {
-        case EVID_SPY_EYE:
-        case EVID_SX_SPY_EYE:
-        case EVID_ME_FLIP_BOT:
-        case EVID_VENOM_TANK:
-        case EVID_TRIPOD:
-        case EVID_SPIDER:
-            return true;
-        default:
-            return SFModGame_IsEnemyFighter(eventType);
-    }
-}
-
-static void SFModGame_CloneActor(s32 i) {
-    Actor* src = &gActors[i];
-    s32 j;
-
-    for (j = 4; j < SFGAME_ACTORS; j++) {
-        if (gActors[j].obj.status == OBJ_FREE) {
-            Actor* dst = &gActors[j];
-            f32 side = (SFModGame_RandF() < 0.5f) ? -1.0f : 1.0f;
-            s32 n;
-
-            memcpy(dst, src, sizeof(Actor));
-            dst->index = j;
-            dst->obj.pos.x += side * (220.0f + SFModGame_RandF() * 120.0f);
-            dst->obj.pos.y += 60.0f + SFModGame_RandF() * 80.0f;
-            dst->obj.pos.z += 150.0f + SFModGame_RandF() * 150.0f;
-            dst->itemDrop = 0;
-            for (n = 0; n < MAX_PLAYERS; n++) {
-                dst->lockOnTimers[n] = 0;
-            }
-            sPrevStatus[j] = OBJ_ACTIVE;
-            sIsClone[j] = true;
-            sShooter[j] = sShooter[i];
-            sShootTimer[j] = sShootTimer[i] + 20;
-            return;
+        if (r->serial == 0) {
+            continue;
         }
-    }
-}
-
-static void SFModGame_NewActor(s32 i) {
-    Actor* a = &gActors[i];
-    f32 k = SFModGame_K();
-
-    sShooter[i] = false;
-    sIsClone[i] = false;
-    sTwinLaser[i] = false;
-    sBombs[i] = 0;
-    sBombTimer[i] = 0;
-    sMaxHealth[i] = a->health;
-    sShootTimer[i] = 60 + (s32) (SFModGame_RandF() * 90.0f);
-
-    if ((a->obj.id == OBJ_ACTOR_EVENT) && SFModGame_IsEnemyShooter(a->eventType)) {
-        // the higher the level, the more of these enemies shoot (on top of what they do anyway)
-        sShooter[i] = SFModGame_RandF() < k * 0.15f;
-        if (SFModGame_IsEnemyFighter(a->eventType) && (a->itemDrop == 0) && (k >= 2.0f) &&
-            (SFModGame_RandF() < (k - 1.0f) * 0.09f)) {
-            SFModGame_CloneActor(i);
+        if (--r->timer > 0) {
+            continue;
         }
+        a = &gActors[r->actor];
+        if ((a->obj.status != OBJ_ACTIVE) || (sSerial[r->actor] != r->serial) ||
+            (gPlayer[0].state != PLAYERSTATE_ACTIVE)) {
+            r->serial = 0;
+            continue;
+        }
+        p.x = a->obj.pos.x + r->offset.x;
+        p.y = a->obj.pos.y + r->offset.y;
+        p.z = a->obj.pos.z + r->offset.z;
+        sShotActor = r->actor;
+        sShotContext = SFSHOOT_REPLAY;
+        switch (r->kind) {
+            case SFREPLAY_AIMED:
+                Effect_EnemyLaser(r->objId, p.x, p.y, p.z, r->speed);
+                break;
+            case SFREPLAY_AIMED_CAM:
+                func_effect_8007F20C(r->objId, p.x, p.y, p.z, r->speed);
+                break;
+            case SFREPLAY_VEL:
+                func_effect_8007F04C(r->objId, p.x, p.y, p.z, r->rot.x, r->rot.y, r->rot.z, r->unk.x, r->unk.y,
+                                     r->unk.z, r->vel.x, r->vel.y, r->vel.z, r->scale2);
+                break;
+            case SFREPLAY_MTX:
+                func_effect_8007EE68(r->objId, &p, &r->rot, &r->unk, &r->arg4, r->scale2);
+                break;
+            case SFREPLAY_BALLS:
+            case SFREPLAY_RING:
+                SFModGame_EventShot(a, r->kind, false);
+                if (SFModGame_Hard()) {
+                    SFModGame_EventShot(a, r->kind, true);
+                }
+                break;
+        }
+        sShotActor = -1;
+        sShotContext = SFSHOOT_OWN;
+        sFireStats[1]++;
+        r->serial = 0;
     }
 }
 
-static void SFModGame_UpdateShooter(s32 i) {
+// an enemy that never shoots in the original: an aimed laser now and then while it is in front of Fox
+static void SFModGame_UpdateNewShooter(s32 i) {
     Actor* a = &gActors[i];
     Player* pl = &gPlayer[0];
     f32 dx;
     f32 dy;
     f32 dz;
-    f32 k = SFModGame_K();
 
-    if (!sShooter[i] || (a->health <= 0) || (a->timer_0C2 != 0) || (pl->state != PLAYERSTATE_ACTIVE)) {
+    if (sSynth[i] == SFSYNTH_PENDING) {
+        // event actors: once the script made it something
+        if ((a->eventType == EVID_FFF) || (sScriptSerial[i] != sSerial[i])) {
+            return;
+        }
+        sSynth[i] = (!sFiredOwn[i] && SFModGame_IsEnemyEvent(a->eventType) &&
+                     !SFModGame_EventShootsNatively(a->eventType) &&
+                     !(sScriptActions[i] & SF_EVACT_SHOOTING) && !(sScriptActions[i] & (1u << 31)))
+                        ? SFSYNTH_YES
+                        : SFSYNTH_NO;
+        if (sFireDebug) {
+            printf("[SFFire] actor %d (event %d, script %d, actions %08X)%s\n", i, a->eventType, a->aiType,
+                   sScriptActions[i], (sSynth[i] == SFSYNTH_YES) ? " shoots now" : "");
+            fflush(stdout);
+        }
+    }
+    if ((sSynth[i] != SFSYNTH_YES) || (a->health <= 0) || (pl->state != PLAYERSTATE_ACTIVE) ||
+        SFModBoss_ActorHasOwnFireRules(a)) {
         return;
     }
-    if (sShootTimer[i] > 0) {
-        sShootTimer[i]--;
+    if (sSynthTimer[i] > 0) {
+        sSynthTimer[i]--;
         return;
     }
-    sShootTimer[i] = (s32) ((150.0f - 15.0f * k) * (0.7f + SFModGame_RandF() * 0.6f));
+    // Medium about every 2.5 s, Hard twice as often (and two bullets)
+    sSynthTimer[i] = (s32) ((SFModGame_Hard() ? 40.0f : 80.0f) * (0.65f + SFModGame_RandF() * 0.7f));
 
     dx = a->obj.pos.x - pl->pos.x;
     dy = a->obj.pos.y - pl->pos.y;
@@ -412,7 +759,45 @@ static void SFModGame_UpdateShooter(s32 i) {
     } else if ((SQ(dx) + SQ(dy) + SQ(dz)) > SQ(4500.0f)) {
         return;
     }
+    sShotActor = i;
+    sShotContext = SFSHOOT_NEW;
+    sFireStats[2]++;
     Effect_EnemyLaser(OBJ_EFFECT_ENEMY_LASER_1, a->obj.pos.x, a->obj.pos.y, a->obj.pos.z, gEnemyShotSpeed);
+    sShotActor = -1;
+    sShotContext = SFSHOOT_OWN;
+}
+
+static void SFModGame_NewActor(s32 i) {
+    Actor* a = &gActors[i];
+
+    sSerial[i] = sNextSerial++;
+    if (sNextSerial == 0) {
+        sNextSerial = 1;
+    }
+    sTwinLaser[i] = false;
+    sBombs[i] = 0;
+    sBombTimer[i] = 0;
+    sMaxHealth[i] = a->health;
+    sLastShot[i] = 0;
+    sShotGap[i] = 0;
+    sFiredOwn[i] = false;
+    sSynthTimer[i] = 30 + (s32) (SFModGame_RandF() * 60.0f);
+    if (a->obj.id == OBJ_ACTOR_EVENT) {
+        sSynth[i] = SFSYNTH_PENDING;
+    } else {
+        sSynth[i] = SFModGame_IsSilentEnemy(a->obj.id) ? SFSYNTH_YES : SFSYNTH_NO;
+    }
+    SFModBoss_OnNewActor(a);
+}
+
+// a new actor in the slot? (called every frame and when a shot or script of the actor is reported)
+static void SFModGame_TrackActor(s32 i) {
+    if (gActors[i].obj.status != OBJ_ACTIVE) {
+        sPrevStatus[i] = gActors[i].obj.status;
+    } else if (sPrevStatus[i] != OBJ_ACTIVE) {
+        sPrevStatus[i] = OBJ_ACTIVE;
+        SFModGame_NewActor(i);
+    }
 }
 
 static s32 SFModGame_TeamShieldIndex(s32 aiType) {
@@ -509,8 +894,7 @@ static void SFModGame_UpdatePowerUps(s32 i) {
             if (a->aiIndex == AI360_FOX) {
                 // a burst of lasers from Star Wolf
                 for (n = 0; n < 5; n++) {
-                    SFModGame_SpawnFannedLaser(OBJ_EFFECT_ENEMY_LASER_1, a->obj.pos.x, a->obj.pos.y, a->obj.pos.z,
-                                               gEnemyShotSpeed, (n - 2) * 4.0f, 0.0f);
+                    SFModGame_FannedLaser(a->obj.pos.x, a->obj.pos.y, a->obj.pos.z, (n - 2) * 4.0f);
                 }
             } else {
                 Actor* t = &gActors[a->aiIndex];
@@ -613,15 +997,31 @@ void SFModGame_Update(void) {
             sPrevStatus[i] = a->obj.status;
             continue;
         }
-        if (sPrevStatus[i] != OBJ_ACTIVE) {
-            sPrevStatus[i] = OBJ_ACTIVE;
-            SFModGame_NewActor(i);
+        SFModGame_TrackActor(i);
+        if (SFModGame_Medium()) {
+            SFModGame_UpdateNewShooter(i);
         }
-        if (a->obj.id == OBJ_ACTOR_EVENT) {
-            SFModGame_UpdateShooter(i);
-        } else if (a->obj.id == OBJ_ACTOR_ALLRANGE) {
+        if (a->obj.id == OBJ_ACTOR_ALLRANGE) {
             SFModGame_UpdatePowerUps(i);
         }
+    }
+    if (SFModGame_Medium()) {
+        SFModGame_FireReplays();
+    }
+    SFModBoss_Update();
+    if (sFireDebug && ((gGameFrameCount % 300) == 0)) {
+        s32 synth = 0;
+
+        for (i = 0; i < SFGAME_ACTORS; i++) {
+            if ((gActors[i].obj.status == OBJ_ACTIVE) && (sSynth[i] == SFSYNTH_YES)) {
+                synth++;
+            }
+        }
+        printf("[SFFire] frame %d: own shots %d, replays %d, new shooters' shots %d, extra bullets %d, new shooters "
+               "now %d\n",
+               gGameFrameCount, sFireStats[0], sFireStats[1], sFireStats[2], sFireStats[3], synth);
+        fflush(stdout);
+        memset(sFireStats, 0, sizeof(sFireStats));
     }
 }
 
@@ -839,7 +1239,7 @@ static f32 SFModGame_TargetScore(Actor* a, s32 t, bool ally) {
 
 void SFModGame_StoryTargets(void* actorPtr) {
     Actor* a = (Actor*) actorPtr;
-    s32 level = SFModGame_Difficulty();
+    s32 level = SFModGame_AILevel(a);
     bool ally;
     bool hasTarget;
     s32 best = -1;
@@ -903,10 +1303,11 @@ void SFModGame_StoryTargets(void* actorPtr) {
     sTargetSince[a->aiType] = gGameFrameCount;
 }
 
-// From level 2 on the team takes less damage, the higher the level the less (better pilots dodge more,
-// also in the scripted scenes of the missions on rails)
+// Medium and Hard: the team takes less damage (better pilots dodge more, also in the scripted scenes of the
+// missions on rails): -6% per AI level above 1, Medium (level 4) -18%, Hard (level 7) -36%
 int32_t SFModGame_ScaleTeamDamage(int32_t damage) {
-    s32 level = SFModGame_Difficulty();
+    s32 d = SFModGame_Difficulty();
+    s32 level = (d >= SFDIFF_HARD) ? 7 : ((d >= SFDIFF_MEDIUM) ? 4 : 1);
 
     if (!gSFRun.active || gVersusMode || (level <= 1) || (damage <= 0)) {
         return damage;
@@ -914,11 +1315,11 @@ int32_t SFModGame_ScaleTeamDamage(int32_t damage) {
     return SFModGame_RoundRandom(damage * (1.0f - 0.06f * (level - 1)));
 }
 
-// The new AI in the dogfights: Star Wolf and the enemy fighters on the chosen level, the team as
-// decent wingmen. Difficulty 1 keeps the original AI.
+// The new AI in the dogfights (Medium and Hard): Star Wolf and the team on level 4 / 7, the other fighters on
+// level 7 (SFModGame_AILevel). Easy keeps the original AI.
 bool SFModGame_StoryAI(void* actorPtr, bool fighting, int32_t* fire, int32_t* move) {
     Actor* a = (Actor*) actorPtr;
-    s32 level = SFModGame_Difficulty();
+    s32 level = SFModGame_AILevel(a);
     s32 skill;
     s32 personality = 0;
     bool evade;
@@ -945,13 +1346,13 @@ bool SFModGame_StoryAI(void* actorPtr, bool fighting, int32_t* fire, int32_t* mo
         evade = true;
         personality = gSFRun.personality[SFModGame_RunCharacter(a->aiType)];
     } else if (SFModGame_IsAlly(a->aiType)) {
-        // the team flies as well as the level says (as well as Star Wolf), and from level 3 on it dodges
+        // the team flies as well as Star Wolf, and from level 3 on it dodges
         skill = level;
         evade = level >= 3;
         personality = gSFRun.personality[SFModGame_RunCharacter(a->aiType)];
     } else {
         skill = level;
-        evade = level >= 4;
+        evade = (level >= 4) || SFModBoss_IsToughFighter(a);
     }
     SFAI_ActorThink(a, skill, personality, evade, fighting, SFModGame_IsAlly(a->aiType), &order);
     *fire = order.fire ? 1 : 0;
@@ -988,7 +1389,7 @@ bool SFModGame_StoryAI(void* actorPtr, bool fighting, int32_t* fire, int32_t* mo
 void SFModGame_AdjustAllRange(void* actorPtr, float* fireChance, uint8_t* fireMask, float* fireRange) {
     Actor* a = (Actor*) actorPtr;
     const SFAIPersonality* p = SFModGame_PersonalityOf(a->aiType);
-    f32 k = SFModGame_K();
+    f32 k = (f32) (SFModGame_AILevel(a) - 1);
     bool enemy = (a->aiType >= AI360_ENEMY) || SFModGame_IsStarWolf(a->aiType);
 
     if (!gSFRun.active) {
@@ -1017,10 +1418,12 @@ void SFModGame_AdjustAllRange(void* actorPtr, float* fireChance, uint8_t* fireMa
 /* ------------------------------------------------------------------------------------------------
  * Game flow: gauntlet, mission practice, red route to Venom
  *
- * Story:    Area 6 leads to Venom 1 (instead of straight to Star Wolf); after the boss of Venom 1 comes the
- *           Star Wolf fight of Venom 2 and then the real Andross. Bolse -> Venom 1 -> fake Andross as before.
- * Gauntlet: Corneria, the other planets in a random order, Venom (the long way) last. Lives work like in the
- *           story (no continues), in Sector Z a missile that hits the Great Fox costs the try.
+ * Story:    Medium and Hard: Area 6 leads to Venom 1 (instead of straight to Star Wolf); after the boss of
+ *           Venom 1 comes the Star Wolf fight of Venom 2 and then the real Andross. Easy as in the original.
+ *           Bolse -> Venom 1 -> fake Andross as before.
+ * Gauntlet: Corneria, the other planets in a random order, Venom last (Easy: Venom 2 as in the original,
+ *           Medium and Hard: the long way). Lives work like in the story (no continues), in Sector Z a
+ *           missile that hits the Great Fox costs the try.
  * Practice: one mission, endless tries, the chosen laser and bombs at every try, back to the setup screen
  *           when the mission ends. Z in the pause screen ends a practice mission or the gauntlet.
  * ------------------------------------------------------------------------------------------------ */
@@ -1198,9 +1601,9 @@ void SFModGame_OnNextGameState(void) {
     }
     levelChange = (gNextGameState == GSTATE_PLAY) && (gGameState == GSTATE_PLAY) && (gNextLevel != gCurrentLevel);
 
-    // Venom via Area 6: Venom 1 (with its boss) first ...
+    // Venom via Area 6 on Medium and Hard: Venom 1 (with its boss) first ...
     if (levelChange && (gCurrentLevel == LEVEL_AREA_6) && (gNextLevel == LEVEL_VENOM_2) &&
-        (gSFRun.mode == SFGAME_STORY)) {
+        (gSFRun.mode == SFGAME_STORY) && (gSFRun.difficulty >= SFDIFF_MEDIUM)) {
         gNextLevel = LEVEL_VENOM_1;
         gNextLevelPhase = 0;
         gSFRun.redRoute = true;
@@ -1448,7 +1851,7 @@ static void SFModGame_Change(s32 dir) {
             gSFRun.mode = SFModGame_Wrap(gSFRun.mode + dir, 0, SFGAME_MODE_COUNT - 1);
             break;
         case GROW_DIFFICULTY:
-            gSFRun.difficulty = SFModGame_Wrap(gSFRun.difficulty + dir, 1, 7);
+            gSFRun.difficulty = SFModGame_Wrap(gSFRun.difficulty + dir, SFDIFF_EASY, SFDIFF_HARD);
             break;
         case GROW_EXPERT:
             gSFRun.expert = !gSFRun.expert;
@@ -1467,7 +1870,8 @@ static void SFModGame_Change(s32 dir) {
 
 static void SFModGame_LoadSettings(void) {
     gSFRun.mode = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "Mode", SFGAME_STORY), 0, SFGAME_MODE_COUNT - 1);
-    gSFRun.difficulty = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "Difficulty", 1), 1, 7);
+    // (the old setting "Difficulty" had the levels 1-7)
+    gSFRun.difficulty = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "Level", SFDIFF_EASY), SFDIFF_EASY, SFDIFF_HARD);
     gSFRun.practiceMission = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "PracticeMission", 0), 0,
                                    SFModGame_PracticeMissionCount() - 1);
     gSFRun.practiceLaser = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "PracticeLaser", 0), 0, 2);
@@ -1477,7 +1881,7 @@ static void SFModGame_LoadSettings(void) {
 
 static void SFModGame_SaveSettings(void) {
     CVarSetInteger(CVAR_SFGAME_PREFIX "Mode", gSFRun.mode);
-    CVarSetInteger(CVAR_SFGAME_PREFIX "Difficulty", gSFRun.difficulty);
+    CVarSetInteger(CVAR_SFGAME_PREFIX "Level", gSFRun.difficulty);
     CVarSetInteger(CVAR_SFGAME_PREFIX "PracticeMission", gSFRun.practiceMission);
     CVarSetInteger(CVAR_SFGAME_PREFIX "PracticeLaser", gSFRun.practiceLaser);
     CVarSetInteger(CVAR_SFGAME_PREFIX "PracticeBombs", gSFRun.practiceBombs);
@@ -1605,7 +2009,7 @@ void SFModGame_MenuDraw(void) {
                 break;
             case GROW_DIFFICULTY:
                 label = "DIFFICULTY";
-                snprintf(text, sizeof(text), "%d %s", gSFRun.difficulty, SFModGame_DifficultyName(gSFRun.difficulty));
+                snprintf(text, sizeof(text), "%s", SFModGame_DifficultyName(gSFRun.difficulty));
                 break;
             case GROW_EXPERT:
                 label = "EXPERT MODE";
@@ -1651,8 +2055,8 @@ void SFModGame_MenuDraw(void) {
 
     SFModGame_TextColor(150, 150, 150);
     SFModGame_TextCentered(y + 10, 0.85f, sModeHelp[gSFRun.mode]);
-    if (gSFRun.difficulty == 1) {
-        SFModGame_TextCentered(y + 22, 0.85f, "DIFFICULTY 1 IS THE ORIGINAL GAME");
+    if (gSFRun.difficulty == SFDIFF_EASY) {
+        SFModGame_TextCentered(y + 22, 0.85f, "EASY IS THE ORIGINAL GAME");
     }
     SFModGame_TextCentered(SCREEN_HEIGHT - 22, 0.75f, "UP DOWN SELECT   LEFT RIGHT CHANGE   START BEGIN   B BACK");
 
@@ -1662,7 +2066,7 @@ void SFModGame_MenuDraw(void) {
 /* ------------------------------------------------------------------------------------------------
  * Automated testing (environment variables, never set in normal play)
  *   SFMOD_TEST_GAME=<0 story, 1 gauntlet, 2 practice>   start a playthrough right after booting
- *   SFMOD_TEST_DIFFICULTY=<1-7>  SFMOD_TEST_SEED=<n>  SFMOD_TEST_GAUNTLET_STAGE=<index>
+ *   SFMOD_TEST_DIFFICULTY=<1 easy, 2 medium, 3 hard>  SFMOD_TEST_SEED=<n>  SFMOD_TEST_GAUNTLET_STAGE=<index>
  *   SFMOD_TEST_PRACTICE=<mission index>  SFMOD_TEST_PRACTICE_LASER=<0-2>  SFMOD_TEST_PRACTICE_BOMBS=<n>
  *   story: SFMOD_TEST_LEVEL=<level id> is the first level (default Corneria)
  * ------------------------------------------------------------------------------------------------ */
@@ -1681,7 +2085,7 @@ bool SFModGame_TestBoot(void) {
         return false;
     }
     gSFRun.mode = CLAMP(atoi(mode), 0, SFGAME_MODE_COUNT - 1);
-    gSFRun.difficulty = SFModGame_EnvInt("SFMOD_TEST_DIFFICULTY", 1, 1, 7);
+    gSFRun.difficulty = SFModGame_EnvInt("SFMOD_TEST_DIFFICULTY", SFDIFF_EASY, SFDIFF_EASY, SFDIFF_HARD);
     gSFRun.practiceMission = SFModGame_EnvInt("SFMOD_TEST_PRACTICE", 0, 0, SFModGame_PracticeMissionCount() - 1);
     gSFRun.practiceLaser = SFModGame_EnvInt("SFMOD_TEST_PRACTICE_LASER", 0, 0, 2);
     gSFRun.practiceBombs = SFModGame_EnvInt("SFMOD_TEST_PRACTICE_BOMBS", 3, 0, 9);

@@ -2624,6 +2624,7 @@ void func_effect_8007EE68(ObjectId objId, Vec3f* pos, Vec3f* rot, Vec3f* arg3, V
             func_effect_8007ED54(&gEffects[i], objId, pos->x + sp68.x, pos->y + sp68.y, pos->z + sp68.z, rot->x, rot->y,
                                  rot->z, arg3->x, arg3->y, arg3->z, sp68.x + gPathVelX, sp68.y + gPathVelY,
                                  sp68.z - gPathVelZ, scale2);
+            SFModGame_OnShotMtx(&gEffects[i], objId, pos, rot, arg3, arg4, scale2); // @mod: difficulty
             break;
         }
     }
@@ -2637,6 +2638,8 @@ void func_effect_8007F04C(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 xRot
         if (gEffects[i].obj.status == OBJ_FREE) {
             func_effect_8007ED54(&gEffects[i], objId, xPos, yPos, zPos, xRot, yRot, zRot, unkX, unkY, unkZ, xVel, yVel,
                                  zVel, scale2);
+            SFModGame_OnShotVel(&gEffects[i], objId, xPos, yPos, zPos, xRot, yRot, zRot, unkX, unkY, unkZ, xVel, yVel,
+                                zVel, scale2); // @mod: difficulty
             break;
         }
     }
@@ -2651,7 +2654,7 @@ void Effect_EnemyLaser(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 speed) 
                 Matrix_Push(&gCalcMatrix);
                 func_effect_8007E6B8(&gEffects[i], objId, xPos, yPos, zPos, speed);
                 Matrix_Pop(&gCalcMatrix);
-                SFModGame_OnEnemyLaser(objId, xPos, yPos, zPos, speed); // @mod: more lasers on higher levels
+                SFModGame_OnShotAimed(&gEffects[i], objId, xPos, yPos, zPos, speed, false); // @mod: difficulty
                 break;
             }
         }
@@ -2667,6 +2670,7 @@ void func_effect_8007F20C(ObjectId objId, f32 xPos, f32 yPos, f32 zPos, f32 spee
                 Matrix_Push(&gCalcMatrix);
                 func_effect_8007E93C(&gEffects[i], objId, xPos, yPos, zPos, speed);
                 Matrix_Pop(&gCalcMatrix);
+                SFModGame_OnShotAimed(&gEffects[i], objId, xPos, yPos, zPos, speed, true); // @mod: difficulty
                 break;
             }
         }

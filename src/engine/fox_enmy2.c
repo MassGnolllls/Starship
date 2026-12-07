@@ -1072,55 +1072,57 @@ void ActorEvent_ProcessScript(ActorEvent* this) {
     u16* test;
     s32 i;
     s32 j;
+    const char* sfTable; // @mod: which script table (difficulty: does the actor ever shoot?)
 
     switch (gCurrentLevel) {
         case LEVEL_VENOM_ANDROSS:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_ANDROSS_C037E3C);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_ANDROSS_C037E3C)); // @mod: sfTable
             break;
         case LEVEL_CORNERIA:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_CO_603D9E8);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_CO_603D9E8)); // @mod: sfTable
             break;
         case LEVEL_METEO:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_ME_602F3AC);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_ME_602F3AC)); // @mod: sfTable
             break;
         case LEVEL_AQUAS:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_AQ_60308B8);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_AQ_60308B8)); // @mod: sfTable
             break;
         case LEVEL_TITANIA:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_TI_600631C);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_TI_600631C)); // @mod: sfTable
             break;
         case LEVEL_SECTOR_X:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_SX_60320D0);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_SX_60320D0)); // @mod: sfTable
             break;
         case LEVEL_UNK_4:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_A6_60289FC);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_A6_60289FC)); // @mod: sfTable
             break;
         case LEVEL_AREA_6:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_A6_6027F50);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_A6_6027F50)); // @mod: sfTable
             break;
         case LEVEL_SECTOR_Y:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_SY_6032E18);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_SY_6032E18)); // @mod: sfTable
             break;
         case LEVEL_SOLAR:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_SO_6020DD0);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_SO_6020DD0)); // @mod: sfTable
             break;
         case LEVEL_ZONESS:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_ZO_602AAC0);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_ZO_602AAC0)); // @mod: sfTable
             break;
         case LEVEL_VENOM_1:
-            levelScripts = (uint16_t**) LOAD_ASSET(aVe1EventScript);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = aVe1EventScript)); // @mod: sfTable
             break;
         case LEVEL_MACBETH:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_MA_60381D8);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_MA_60381D8)); // @mod: sfTable
             break;
         case LEVEL_TRAINING:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_TR_6009B34);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_TR_6009B34)); // @mod: sfTable
             break;
         default:
-            levelScripts = (uint16_t**) LOAD_ASSET(D_CO_603D9E8);
+            levelScripts = (uint16_t**) LOAD_ASSET((sfTable = D_CO_603D9E8)); // @mod: sfTable
             break;
     }
     actorScript = LOAD_ASSET(levelScripts[this->aiType]);
+    SFModGame_OnEventScript(this, sfTable); // @mod: difficulty
 
     switch (EV_OPC_MASK(actorScript[this->aiIndex])) {
         case EV_OPC(EVOP_STOP_SCRIPT):
@@ -1886,6 +1888,7 @@ void ActorEvent_ProcessActions(ActorEvent* this) {
 
             case EVACT_4: // shoot blue energy balls
                 ActorEvent_SpawnEffect374(this->obj.pos.x, this->obj.pos.y - 20.0f, this->obj.pos.z);
+                SFModGame_OnEventShotAction(this, EVACT_4); // @mod: difficulty
                 this->work_048 = EVACT_NONE;
                 break;
 
@@ -2031,6 +2034,7 @@ void ActorEvent_ProcessActions(ActorEvent* this) {
 
             case EVACT_19: // projectile ring used by bee enemies
                 func_effect_80083D2C(this->obj.pos.x, this->obj.pos.y, this->obj.pos.z, 40.0f);
+                SFModGame_OnEventShotAction(this, EVACT_19); // @mod: difficulty
                 this->work_048 = EVACT_NONE;
                 break;
         }
