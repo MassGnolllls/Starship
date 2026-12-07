@@ -9,6 +9,7 @@
 #include "prevent_bss_reordering2.h"
 #include "port/hooks/Events.h"
 #include "fox_record.h"
+#include "port/sfmod/SFModBoss.h"
 
 f32 D_i6_801A7F5C;
 f32 D_i6_801A7F64;
@@ -268,7 +269,7 @@ void Andross_ActorTeamArwing_Update(ActorTeamArwing* this) {
         }
     }
 
-    this->fwork[2] = 3.0f;
+    this->fwork[2] = SFModBoss_JamesFaster(3.0f); // @mod: difficulty: James faster (same curves)
 
     xDisplacement = this->fwork[3] - this->obj.pos.x;
     yDisplacement = this->fwork[4] - this->obj.pos.y;
@@ -280,12 +281,12 @@ void Andross_ActorTeamArwing_Update(ActorTeamArwing* this) {
 
     if ((gGameFrameCount % 32) == 0) {
         this->iwork[11] = 1;
-        this->fwork[1] = 47.0f;
+        this->fwork[1] = SFModBoss_JamesFaster(47.0f);
         if ((fabsf(this->obj.pos.x - gPlayer[0].pos.x) < 1000.0f) &&
             (fabsf(this->obj.pos.y - gPlayer[0].pos.y) < 500.0f) &&
             (fabsf(this->obj.pos.z - gPlayer[0].trueZpos) < 1000.0f)) {
             this->iwork[11] = 2;
-            this->fwork[1] = 65.0f;
+            this->fwork[1] = SFModBoss_JamesFaster(65.0f);
         }
     }
 
@@ -452,6 +453,7 @@ void Andross_80188A4C(AndBrain* this) {
                         AUDIO_PLAY_SFX(NA_SE_EN_KNOCK_DOWN, this->sfxSource, 4);
 
                         this->health -= this->damage;
+                        SFModBoss_BrainHit(this); // @mod: difficulty: the eyes come back
                         if ((this->health != 0) && (this->health <= 0)) {
                             gScreenFlashTimer = 8;
                             AUDIO_PLAY_SFX(NA_SE_EN_DOWN_IMPACT, this->sfxSource, 4);
@@ -1096,6 +1098,7 @@ void Andross_AndBrain_Update(AndBrain* this) {
 
                     Andross_80188468();
                     Andross_80187C5C();
+                    SFModBoss_AndrossEscapeSetup(); // @mod: difficulty: monkey statues in the tunnel
                     gPlayer[0].unk_014 = 1.0f;
                     Camera_Update360(gPlayer, true);
                     Audio_StartPlayerNoise(0);
@@ -1860,6 +1863,15 @@ void Andross_8018D2B0(AndAndross* this) {
 }
 
 void Andross_8018D9C0(AndAndross* this) {
+    // @mod: difficulty: the next attack at random (the original: a fixed order)
+    if (SFModBoss_AndrossNextAttack(this)) {
+        this->fwork[9] = 0.0f;
+        this->animFrame = 0;
+        this->fwork[1] = 0.0f;
+        this->fwork[4] = 0.0f;
+        this->fwork[7] = 0.0f;
+        return;
+    }
     switch (this->state) {
         case 2:
             this->state = 3;
@@ -3090,6 +3102,8 @@ void Andross_AndAndross_Update(AndAndross* this) {
             Math_SmoothStepToF(&gAndrossUnkAlpha, 0.0f, 1.0f, 0.3f, 0.0f);
             break;
     }
+
+    SFModBoss_AndrossTick(this, initialstate); // @mod: difficulty: shorter pauses, faster attacks, shots
 
     if (this->swork[4] >= 0) {
         this->info.hitbox[13] = this->vwork[0].z - this->obj.pos.z;

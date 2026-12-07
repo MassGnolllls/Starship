@@ -2072,7 +2072,8 @@ void SFModGame_MenuDraw(void) {
  *   SFMOD_TEST_GAME=<0 story, 1 gauntlet, 2 practice>   start a playthrough right after booting
  *   SFMOD_TEST_DIFFICULTY=<1 easy, 2 medium, 3 hard>  SFMOD_TEST_SEED=<n>  SFMOD_TEST_GAUNTLET_STAGE=<index>
  *   SFMOD_TEST_PRACTICE=<mission index>  SFMOD_TEST_PRACTICE_LASER=<0-2>  SFMOD_TEST_PRACTICE_BOMBS=<n>
- *   story: SFMOD_TEST_LEVEL=<level id> is the first level (default Corneria)
+ *   story: SFMOD_TEST_LEVEL=<level id> is the first level (default Corneria), SFMOD_TEST_LEVEL_PHASE=<phase>
+ *   (Andross, level 9: 1 is the real one)
  * ------------------------------------------------------------------------------------------------ */
 
 static s32 SFModGame_EnvInt(const char* name, s32 def, s32 lo, s32 hi) {
@@ -2109,7 +2110,7 @@ bool SFModGame_TestBoot(void) {
     gExpertMode = false;
     gClearPlayerInfo = true;
     gNextLevel = level;
-    gNextLevelPhase = 0;
+    gNextLevelPhase = (gSFRun.mode == SFGAME_STORY) ? SFModGame_EnvInt("SFMOD_TEST_LEVEL_PHASE", 0, 0, 3) : 0;
     gNextGameState = GSTATE_PLAY;
     gSavedObjectLoadIndex = 0;
     gSavedPathProgress = 0.0f;

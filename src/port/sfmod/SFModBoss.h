@@ -98,6 +98,13 @@ void SFModBoss_GorasSpin(void* boss);
 void SFModBoss_Ve1StatueInit(void* statue);
 void SFModBoss_Ve1PillarInit(void* pillar);
 
+// Andross (the head is OBJ_BOSS_AND_ANDROSS, the brain OBJ_BOSS_AND_BRAIN; the escape follows the brain)
+bool SFModBoss_AndrossNextAttack(void* head);
+void SFModBoss_AndrossTick(void* head, int32_t initialState);
+void SFModBoss_BrainHit(void* brain);
+void SFModBoss_AndrossEscapeSetup(void);
+float SFModBoss_JamesFaster(float value);
+
 // Sector X
 void SFModBoss_SpyborgFaster(void* boss, int32_t kind, int32_t keyFrame);
 float SFModBoss_SpyborgFistTurn(void* boss, float step, bool left);

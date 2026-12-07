@@ -1484,11 +1484,20 @@ static bool SFModBoss_ScaleHitbox(const f32* src, f32* dst, s32 maxFloats, f32 s
     return true;
 }
 
+static void SFModBoss_EscapeStatueInit(Actor* a);
+
 void SFModBoss_Ve1StatueInit(void* actorPtr) {
     Actor* a = (Actor*) actorPtr;
     f32 s;
 
-    if (!SFModBoss_On() || (gCurrentLevel != LEVEL_VENOM_1)) {
+    if (!SFModBoss_On()) {
+        return;
+    }
+    if (gCurrentLevel == LEVEL_VENOM_ANDROSS) {
+        SFModBoss_EscapeStatueInit(a); // the statues the mod puts into the escape tunnel
+        return;
+    }
+    if (gCurrentLevel != LEVEL_VENOM_1) {
         return;
     }
     s = SFModBoss_Pick(1.0f, 1.1f, 1.2f);
@@ -1682,6 +1691,581 @@ static void SFModBoss_Venom2Update(void) {
     }
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * Andross (Venom 2)
+ *  the head: picks its attacks at random (the original runs them in a fixed order and answers hits on its eyes
+ *  with the electro attack), with half the pauses between them (its rest, the hovering before a hand attack, the
+ *  chewing after it missed Fox); the electro attack also fires a normal shot at Fox every 2 s. Hard: the attacks
+ *  themselves are 50% faster
+ *  the brain: its two eyes (AI level 7, like all regular enemies) come back once it lost half its health (Hard:
+ *  a third and two thirds of it); while they live it can't be hurt (as in the original). Hard: 4 more eyes chase
+ *  Fox from the start (they don't come back), and once no eye is left the brain keeps dropping the brown blobs it
+ *  otherwise only drops when its stem is hit
+ *  the escape: monkey statues swinging their arms (like Venom 1's, smaller to fit in) stand in the tunnel; James
+ *  flies 10% (Hard 20%) faster
+ * ------------------------------------------------------------------------------------------------ */
+
+// fox_andross.c
+extern void Andross_80189098(Boss* this);
+extern void Andross_AndBrainWaste_Spawn(f32 xPos, f32 yPos, f32 zPos, f32 xVel, f32 yVel, f32 zVel);
+
+#define SF_FREE_EYES 4
+#define SF_ESC_STATUES 16
+#define SF_ESC_STATUE_SCALE 0.58f // the statue (765 high, its arms reach 920) in the tunnel (554 high)
+#define SF_SCENERY360 200         // (gScenery360 is allocated: 200 entries)
+
+static f32 sAndrossExtra;           // extra animation frames owed
+static s32 sAndrossShotTimer;       // frames until the electro attack's next shot
+static s32 sBrainRespawns;          // how often the brain's eyes came back
+static bool sBrainFightOn;          // the brain's fight runs (its eyes were released)
+static s32 sFreeEyes[SF_FREE_EYES] = { -1, -1, -1, -1 }; // actor slots of the free eyes (-1: none)
+static s32 sEscStatues;             // statues that got their own hitbox
+static f32 sEscStatueHitbox[SF_ESC_STATUES][32];
+static s32 sEscStatueSlot[SF_ESC_STATUES]; // actor slots of the statues placed (tests)
+static s32 sEscStatuePlaced;
+static f32 sEscTest[4]; // tests: the first statue's tunnel piece (x, z) and the way through it (x, z)
+
+// the head's next attack, at random among those its hands allow
+bool SFModBoss_AndrossNextAttack(void* bossPtr) {
+    Boss* b = (Boss*) bossPtr;
+    s32 pool[6];
+    s32 n = 0;
+    bool left = b->swork[4] >= 0;
+    bool right = b->swork[5] >= 0;
+
+    if (!SFModBoss_On()) {
+        return false;
+    }
+    switch (b->state) {
+        case 2:  // resting
+        case 3:  // left hand: punch from above
+        case 4:  // left hand: punch
+        case 5:  // right hand: slap
+        case 6:  // both hands
+        case 12: // stunned (its eyes hit)
+        case 13:
+        case 14:
+            break;
+        default:
+            return false; // after the electro attack, the spitting, the choking: it rests, as in the original
+    }
+    if (left) {
+        pool[n++] = 3;
+        pool[n++] = 4;
+    }
+    if (right) {
+        pool[n++] = 5;
+        pool[n++] = 7; // the electro attack (from the right hand)
+    }
+    if (left && right) {
+        pool[n++] = 6;
+    }
+    pool[n++] = 17; // breathing in
+    b->state = pool[SFModBoss_Rand() % n];
+    switch (b->state) {
+        case 5:
+            b->timer_050 = 15; // hovering before the slap (30 in the original)
+            break;
+        case 6:
+            b->timer_050 = 20; // before both hands (40)
+            break;
+        case 7:
+            b->timer_050 = SFModGame_Hard() ? 100 : 150;
+            break;
+        case 17:
+            b->timer_050 = SFModGame_Hard() ? 120 : 180;
+            b->fwork[16] = 0.0f;
+            break;
+        default:
+            break;
+    }
+    sAndrossExtra = 0.0f;
+    sAndrossShotTimer = 0;
+    if (sBossDebug) {
+        printf("[SFBoss] frame %d: Andross attack %d (hands %d %d)\n", gGameFrameCount, b->state, b->swork[4],
+               b->swork[5]);
+        fflush(stdout);
+    }
+    return true;
+}
+
+// frames the head's states check exactly (sounds, a speed reset, catching Fox): extra frames never skip them
+static bool SFModBoss_AndrossKeyFrame(s32 state, s32 frame) {
+    switch (state) {
+        case 3:
+            return (frame == 60) || (frame == 76);
+        case 4:
+            return frame == 55;
+        case 5:
+            return frame == 5;
+        case 6:
+            return frame == 25;
+        case 7:
+            return frame == 48;
+        case 15:
+            return (frame == 15) || (frame == 20) || (frame == 45);
+        case 16:
+            return (frame == 10) || (frame == 13);
+        case 17:
+            return frame == 10;
+        default:
+            return false;
+    }
+}
+
+// after the head's update: its pauses run twice as fast, Hard its attacks 50% faster; the electro attack's shots
+void SFModBoss_AndrossTick(void* bossPtr, int32_t initialState) {
+    Boss* b = (Boss*) bossPtr;
+    f32 attack = SFModGame_Hard() ? 0.5f : 0.0f;
+    f32 add = 0.0f;
+
+    if (!SFModBoss_On()) {
+        return;
+    }
+    if (b->state != initialState) {
+        sAndrossExtra = 0.0f;
+        sAndrossShotTimer = 0;
+        return;
+    }
+    switch (b->state) {
+        case 2: // resting
+            add = 1.0f;
+            break;
+        case 3: // hovering until frame 60, then the punch
+            add = (b->animFrame < 60) ? 1.0f : attack;
+            break;
+        case 4:
+            add = (b->animFrame < 55) ? 1.0f : attack;
+            break;
+        case 5:
+        case 6:
+            add = (b->timer_050 == 0) ? attack : 0.0f; // (the hovering before them: their timers, halved)
+            break;
+        case 7:
+            add = attack;
+            if (b->animFrame > 48) { // the sparks
+                if (sAndrossShotTimer <= 0) {
+                    Effect_EnemyLaser(OBJ_EFFECT_ENEMY_LASER_1, b->vwork[10].x, b->vwork[10].y, b->vwork[10].z,
+                                      gEnemyShotSpeed);
+                    sAndrossShotTimer = SFModGame_Hard() ? 40 : 60;
+                    SFModBoss_Log("Andross: electro shot");
+                }
+                sAndrossShotTimer--;
+            }
+            break;
+        case 15: // chewing
+        case 16: // spitting
+            if (b->swork[8] == 0) { // ... with Fox missed
+                add = 1.0f;
+                if ((b->state == 16) && (b->timer_050 > 1)) {
+                    b->timer_050--;
+                }
+            }
+            break;
+        case 17: // breathing in: Hard builds the pull up faster too
+            add = attack;
+            if (attack > 0.0f) {
+                Math_SmoothStepToF(&b->fwork[16], 35.0f, 1.0f, 0.25f, 0.0f);
+            }
+            break;
+        default:
+            break;
+    }
+    sAndrossExtra += add;
+    while (sAndrossExtra >= 1.0f) {
+        if (SFModBoss_AndrossKeyFrame(b->state, b->animFrame) ||
+            SFModBoss_AndrossKeyFrame(b->state, b->animFrame + 1)) {
+            break;
+        }
+        b->animFrame++;
+        sAndrossExtra -= 1.0f;
+    }
+    sAndrossExtra = MIN(sAndrossExtra, 2.0f);
+}
+
+static bool SFModBoss_EyeAlive(s32 slot) {
+    return (slot >= 0) && (gActors[slot].obj.status == OBJ_ACTIVE) && (gActors[slot].obj.id == OBJ_ACTOR_ALLRANGE);
+}
+
+// the brain was hit (its health is already lowered): at its thresholds its two eyes come back
+void SFModBoss_BrainHit(void* bossPtr) {
+    Boss* b = (Boss*) bossPtr;
+    s32 thresholds = SFModGame_Hard() ? 2 : 1;
+    s32 next;
+
+    if (!SFModBoss_On() || (sBrainRespawns >= thresholds) || (b->health <= 0)) {
+        return;
+    }
+    // Medium: at half its health (200); Hard: after a third and after two thirds of it
+    next = SFModGame_Hard() ? ((sBrainRespawns == 0) ? 134 : 68) : 100;
+    if (b->health > next) {
+        return;
+    }
+    sBrainRespawns++;
+    Andross_80189098(b); // the eyes in gActors[10] and [11], held at the brain ...
+    b->swork[5] = 60;    // ... for 2 s
+    if (b->state == 3) {
+        // it hunts Fox only without eyes
+        b->state = 1;
+        b->timer_050 = 50;
+        b->fwork[1] = 50.0f;
+    }
+    AUDIO_PLAY_SFX(NA_SE_VO_ANDROSS_LAUGH, b->sfxSource, 4);
+    if (sBossDebug) {
+        printf("[SFBoss] frame %d: Andross brain: eyes back (%d), health %d\n", gGameFrameCount, sBrainRespawns,
+               b->health);
+        fflush(stdout);
+    }
+}
+
+static void SFModBoss_SpawnFreeEyes(Boss* brain) {
+    s32 n = 0;
+    s32 i;
+
+    for (i = 12; (i < ARRAY_COUNT(gActors)) && (n < SF_FREE_EYES); i++) {
+        Actor* a = &gActors[i];
+        f32 angle = (n * 90.0f + 45.0f) * M_DTOR;
+
+        if (a->obj.status != OBJ_FREE) {
+            continue;
+        }
+        // like the brain's own eyes (Andross_80189098), around it
+        Actor_Initialize(a);
+        a->obj.status = OBJ_INIT;
+        a->obj.id = OBJ_ACTOR_ALLRANGE;
+        a->aiType = AI360_ENEMY;
+        a->aiIndex = AI360_FOX;
+        a->health = 200;
+        a->obj.pos.x = brain->obj.pos.x + sinf(angle) * 1500.0f;
+        a->obj.pos.y = brain->obj.pos.y;
+        a->obj.pos.z = brain->obj.pos.z + cosf(angle) * 1500.0f;
+        a->obj.rot.y = angle / M_DTOR;
+        Object_SetInfo(&a->info, a->obj.id);
+        a->info.hitbox = SEGMENTED_TO_VIRTUAL(gCubeHitbox150);
+        sFreeEyes[n++] = i;
+    }
+    SFModBoss_Log("Andross brain: the free eyes come");
+}
+
+static void SFModBoss_KillFreeEyes(void) {
+    s32 n;
+
+    for (n = 0; n < SF_FREE_EYES; n++) {
+        if (SFModBoss_EyeAlive(sFreeEyes[n])) {
+            Object_Kill(&gActors[sFreeEyes[n]].obj, gActors[sFreeEyes[n]].sfxSource);
+        }
+        sFreeEyes[n] = -1;
+    }
+}
+
+float SFModBoss_JamesFaster(float value) {
+    return SFModBoss_On() ? value * SFModBoss_Pick(1.0f, 1.1f, 1.2f) : value;
+}
+
+// the escape's layout is loaded: a statue in every second piece of tunnel on James's route (from the third on)
+void SFModBoss_AndrossEscapeSetup(void) {
+    s32 seg[64];
+    s32 segMark[64];
+    s32 n = 0;
+    s32 i;
+    s32 j;
+    s32 k;
+
+    sEscStatues = 0;
+    sEscStatuePlaced = 0;
+    if (!SFModBoss_On() || (gScenery360 == NULL)) {
+        return;
+    }
+    for (i = 0; i < SF_SCENERY360; i++) {
+        Scenery360* w = &gScenery360[i];
+        f32 c;
+        f32 sn;
+        s32 first = 1000;
+
+        if ((w->obj.status != OBJ_ACTIVE) || (w->obj.id != OBJ_SCENERY_AND_PATH_WALLS)) {
+            continue;
+        }
+        c = cosf(w->obj.rot.y * M_DTOR);
+        sn = sinf(w->obj.rot.y * M_DTOR);
+        // a marker of James's route inside the piece (the tunnel runs along its z: 2194 long, 680 wide)
+        for (j = 0; j < SF_SCENERY360; j++) {
+            Scenery360* m = &gScenery360[j];
+            f32 dx;
+            f32 dz;
+
+            if ((m->obj.status != OBJ_ACTIVE) || (m->obj.id != OBJ_SCENERY_LEVEL_OBJECTS)) {
+                continue;
+            }
+            dx = m->obj.pos.x - w->obj.pos.x;
+            dz = m->obj.pos.z - w->obj.pos.z;
+            if ((fabsf(dx * c - dz * sn) < 340.0f) && (fabsf(dx * sn + dz * c) < 1097.0f) && (m->pathIndex < first)) {
+                first = m->pathIndex;
+            }
+        }
+        if ((first < 1000) && (n < ARRAY_COUNT(seg))) {
+            seg[n] = i;
+            segMark[n] = first;
+            n++;
+        }
+    }
+    // in the route's order
+    for (i = 1; i < n; i++) {
+        for (j = i; (j > 0) && (segMark[j - 1] > segMark[j]); j--) {
+            k = seg[j];
+            seg[j] = seg[j - 1];
+            seg[j - 1] = k;
+            k = segMark[j];
+            segMark[j] = segMark[j - 1];
+            segMark[j - 1] = k;
+        }
+    }
+    for (k = 2; (k < n) && (sEscStatuePlaced < SF_ESC_STATUES); k += 2) {
+        Scenery360* w = &gScenery360[seg[k]];
+        f32 side = (sEscStatuePlaced % 2) ? -1.0f : 1.0f;
+        f32 lx = side * 265.0f; // its back to the wall
+        f32 c = cosf(w->obj.rot.y * M_DTOR);
+        f32 sn = sinf(w->obj.rot.y * M_DTOR);
+
+        for (i = 1; i < ARRAY_COUNT(gActors); i++) {
+            Actor* a = &gActors[i];
+
+            if (a->obj.status != OBJ_FREE) {
+                continue;
+            }
+            Actor_Initialize(a);
+            a->obj.status = OBJ_INIT; // (Venom1_Ve1MonkeyStatue_Init lifts it by 488 and scales it)
+            a->obj.id = OBJ_ACTOR_VE1_MONKEY_STATUE;
+            a->obj.pos.x = w->obj.pos.x + lx * c;
+            a->obj.pos.y = w->obj.pos.y - 277.0f; // on the floor
+            a->obj.pos.z = w->obj.pos.z - lx * sn;
+            a->obj.rot.y = fmodf(w->obj.rot.y - side * 90.0f + 360.0f, 360.0f); // facing across the tunnel
+            a->animFrame = (sEscStatuePlaced * 23) % 76; // (77 frames)
+            Object_SetInfo(&a->info, a->obj.id);
+            Object_SetSfxSourceToPos(a->sfxSource, &a->obj.pos);
+            if (sEscStatuePlaced == 0) {
+                // tests: the way through the piece, from the one before it on the route
+                Scenery360* prev = &gScenery360[seg[k - 1]];
+                f32 ax = sn;
+                f32 az = c;
+
+                if (((w->obj.pos.x - prev->obj.pos.x) * ax + (w->obj.pos.z - prev->obj.pos.z) * az) < 0.0f) {
+                    ax = -ax;
+                    az = -az;
+                }
+                sEscTest[0] = w->obj.pos.x;
+                sEscTest[1] = w->obj.pos.z;
+                sEscTest[2] = ax;
+                sEscTest[3] = az;
+            }
+            sEscStatueSlot[sEscStatuePlaced++] = i;
+            if (sBossDebug) {
+                printf("[SFBoss] Andross escape: statue %d (slot %d) in tunnel piece %d (marker %d) at %.0f %.0f %.0f "
+                       "rot %.0f\n",
+                       sEscStatuePlaced - 1, i, seg[k], segMark[k], a->obj.pos.x, a->obj.pos.y, a->obj.pos.z,
+                       a->obj.rot.y);
+            }
+            break;
+        }
+    }
+    if (sBossDebug) {
+        printf("[SFBoss] Andross escape: %d tunnel pieces on the route, %d statues\n", n, sEscStatuePlaced);
+        fflush(stdout);
+    }
+}
+
+static void SFModBoss_EscapeStatueInit(Actor* a) {
+    f32 s = SF_ESC_STATUE_SCALE;
+    f32* original = (f32*) a->info.hitbox;
+
+    // scaled around its origin, 488 above its feet: the feet stay on the floor
+    a->fwork[20] = s;
+    a->obj.pos.y += 488.0f * (s - 1.0f);
+    if ((sEscStatues < SF_ESC_STATUES) && (original != NULL) &&
+        SFModBoss_ScaleHitbox(original, sEscStatueHitbox[sEscStatues], ARRAY_COUNT(sEscStatueHitbox[0]), s)) {
+        // its own (its update writes its arms' angles into the hitbox it uses)
+        a->info.hitbox = sEscStatueHitbox[sEscStatues++];
+    }
+}
+
+static s32 sAndrossTestStep;
+static s32 sAndrossTestTimer;
+
+// tests only: SFMOD_TEST_PHASE=2 the head dies when its fight starts, 3 also the brain once its eyes are out,
+// 4 the brain goes through its thresholds (the eyes come back) first, 5 like 3, then Fox is put before the
+// escape's first statue (slowly flying at it)
+static void SFModBoss_AndrossTest(Boss* head, Boss* brain, bool brainOn) {
+    s32 phase = SFModBoss_TestPhase();
+    Player* pl = &gPlayer[0];
+
+    if (phase < 2) {
+        return;
+    }
+    if ((head->obj.status == OBJ_ACTIVE) && (head->obj.id == OBJ_BOSS_AND_ANDROSS) && (head->state >= 2) &&
+        (head->state < 30) && (head->state != 9) && (head->state != 10)) {
+        head->swork[4] = head->swork[5] = -1;
+        head->health = 0;
+        head->state = (gLevelPhase == 0) ? 30 : 32;
+        head->fwork[9] = 0.0f;
+        head->animFrame = 0;
+        gCsFrameCount = 0;
+        head->timer_05C = 100;
+        sAndrossTestStep = 0;
+        SFModBoss_Log("test: the head dies");
+    }
+    if ((phase == 6) && brainOn && (brain->state == 21) && (pl->state == PLAYERSTATE_ACTIVE) &&
+        (sEscStatuePlaced > 0) && (sAndrossTestStep != 100)) {
+        // the first statue 1500 ahead of Fox, facing him (to see it from the front)
+        Actor* st = &gActors[sEscStatueSlot[0]];
+        f32 yaw = (pl->yRot_114 + 180.0f) * M_DTOR;
+
+        st->obj.pos.x = pl->pos.x + sinf(yaw) * 1500.0f + cosf(yaw) * 220.0f; // a bit to the side
+        st->obj.pos.z = pl->pos.z + cosf(yaw) * 1500.0f - sinf(yaw) * 220.0f;
+        st->obj.rot.y = pl->yRot_114;
+        pl->baseSpeed = (getenv("SFMOD_TEST_SPEED") != NULL) ? atof(getenv("SFMOD_TEST_SPEED")) : 10.0f;
+        sAndrossTestStep = 100;
+        SFModBoss_Log("test: Fox before the first statue");
+    }
+    if ((phase == 5) && brainOn && (brain->state == 21) && (sEscStatuePlaced > 0) &&
+        (pl->state == PLAYERSTATE_ACTIVE) && (sAndrossTestStep != 100)) {
+        // the escape: Fox 1500 before the first statue's piece of tunnel, slowly flying at it
+        f32 back = (getenv("SFMOD_TEST_BACK") != NULL) ? atof(getenv("SFMOD_TEST_BACK")) : 1500.0f;
+
+        pl->pos.x = sEscTest[0] - sEscTest[2] * back;
+        pl->pos.z = pl->trueZpos = sEscTest[1] - sEscTest[3] * back;
+        pl->pos.y = 300.0f;
+        pl->yRot_114 = fmodf(Math_RadToDeg(Math_Atan2F(sEscTest[2], sEscTest[3])) + 180.0f, 360.0f);
+        pl->rot.y = 0.0f;
+        pl->baseSpeed = (getenv("SFMOD_TEST_SPEED") != NULL) ? atof(getenv("SFMOD_TEST_SPEED")) : 10.0f;
+        sAndrossTestStep = 100;
+        SFModBoss_Log("test: Fox before the first statue");
+    }
+    if ((phase >= 5) && (sAndrossTestStep == 100) && (getenv("SFMOD_TEST_HOLD") != NULL)) {
+        pl->pos.y = 300.0f; // tests: Fox stays in the middle of the tunnel
+        pl->rot.x = 0.0f;
+    }
+    if ((phase >= 5) && (sAndrossTestStep == 100) && ((gGameFrameCount % 5) == 0)) {
+        Actor* st = &gActors[sEscStatueSlot[0]];
+
+        printf("[SFBoss] test: Fox %.0f %.0f %.0f yRot %.0f speed %.1f, statue %d at %.0f %.0f %.0f anim %d arms %.0f "
+               "%.0f, hit %d\n",
+               pl->pos.x, pl->pos.y, pl->pos.z, pl->yRot_114, pl->baseSpeed, st->obj.id, st->obj.pos.x, st->obj.pos.y,
+               st->obj.pos.z, st->animFrame, st->info.hitbox[8], st->info.hitbox[18], pl->hitTimer);
+        fflush(stdout);
+    }
+    if (!brainOn || !sBrainFightOn || (brain->state >= 20) || (phase < 3)) {
+        return;
+    }
+    if (++sAndrossTestTimer < 120) {
+        return;
+    }
+    switch (sAndrossTestStep) {
+        case 0: // all eyes gone
+            if (SFModBoss_EyeAlive(10)) {
+                Object_Kill(&gActors[10].obj, gActors[10].sfxSource);
+            }
+            if (SFModBoss_EyeAlive(11)) {
+                Object_Kill(&gActors[11].obj, gActors[11].sfxSource);
+            }
+            SFModBoss_KillFreeEyes();
+            sAndrossTestStep = 1;
+            break;
+        case 1: // a hit (handled by the brain's own code)
+            if ((phase == 4) && (sBrainRespawns < (SFModGame_Hard() ? 2 : 1))) {
+                brain->health = (SFModGame_Hard() ? ((sBrainRespawns == 0) ? 134 : 68) : 100) + 1;
+            } else {
+                brain->health = 1;
+            }
+            brain->dmgType = DMG_BEAM;
+            brain->dmgPart = 1;
+            brain->damage = 2;
+            sAndrossTestStep = 0;
+            sAndrossTestTimer = 0;
+            break;
+    }
+}
+
+static void SFModBoss_AndrossUpdate(void) {
+    Boss* head = &gBosses[0];
+    // (the head's death scene has it in gBosses[1], its fight and the escape in gBosses[0])
+    Boss* brain = ((gBosses[1].obj.status == OBJ_ACTIVE) && (gBosses[1].obj.id == OBJ_BOSS_AND_BRAIN)) ? &gBosses[1]
+                                                                                                   : &gBosses[0];
+    Player* pl = &gPlayer[0];
+    bool brainOn = (brain->obj.status == OBJ_ACTIVE) && (brain->obj.id == OBJ_BOSS_AND_BRAIN);
+    bool eyes;
+    s32 blobs = 0;
+    s32 n;
+    s32 i;
+
+    SFModBoss_AndrossTest(head, brain, brainOn);
+    if (!brainOn || (brain->state == 10)) {
+        // before the brain's fight (also the head's): a new one
+        if (sBrainFightOn) {
+            SFModBoss_KillFreeEyes();
+        }
+        sBrainFightOn = false;
+        if ((head->obj.status == OBJ_ACTIVE) && (head->obj.id == OBJ_BOSS_AND_ANDROSS)) {
+            sBrainRespawns = 0;
+        }
+        if (brainOn) {
+            sBrainRespawns = 0;
+        }
+        return;
+    }
+    if (brain->state >= 20) {
+        // it dies: the free eyes go with it
+        if (sBrainFightOn) {
+            SFModBoss_KillFreeEyes();
+            sBrainFightOn = false;
+        }
+        if (sBossDebug && (brain->state == 21) && (gActors[0].obj.id == OBJ_ACTOR_TEAM_ARWING) &&
+            ((gGameFrameCount % 60) == 0)) {
+            printf("[SFBoss] Andross escape: James speed %.1f (target %.1f, turn %.1f) marker %d\n", gActors[0].fwork[0],
+                   gActors[0].fwork[1], gActors[0].fwork[2], gActors[0].counter_04E);
+            fflush(stdout);
+        }
+        return;
+    }
+    if (!sBrainFightOn) {
+        // the fight is on once the brain's eyes are released
+        if ((brain->swork[5] != 0) || (pl->state != PLAYERSTATE_ACTIVE)) {
+            return;
+        }
+        sBrainFightOn = true;
+        for (n = 0; n < SF_FREE_EYES; n++) {
+            sFreeEyes[n] = -1;
+        }
+        if (SFModGame_Hard()) {
+            SFModBoss_SpawnFreeEyes(brain);
+        }
+        return;
+    }
+    eyes = SFModBoss_EyeAlive(10) || SFModBoss_EyeAlive(11);
+    for (n = 0; n < SF_FREE_EYES; n++) {
+        eyes = eyes || SFModBoss_EyeAlive(sFreeEyes[n]);
+    }
+    if (SFModGame_Hard() && !eyes && ((gGameFrameCount % 4) == 0)) {
+        // only the brain is left: it keeps dropping its brown blobs
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            blobs += (gActors[i].obj.status == OBJ_ACTIVE) && (gActors[i].obj.id == OBJ_ACTOR_AND_BRAIN_WASTE);
+        }
+        if (blobs < 40) {
+            Andross_AndBrainWaste_Spawn(SFModBoss_RandCentered(100.0f) + brain->obj.pos.x,
+                                        SFModBoss_RandCentered(300.0f) + (brain->obj.pos.y - 250.0f),
+                                        SFModBoss_RandCentered(100.0f) + brain->obj.pos.z,
+                                        SFModBoss_RandCentered(50.0f), SFModBoss_RandCentered(10.0f),
+                                        SFModBoss_RandCentered(50.0f));
+        }
+    }
+    if (sBossDebug && ((gGameFrameCount % 60) == 0)) {
+        printf("[SFBoss] Andross brain: state %d health %d invulnerable %d, eyes %d %d free %d %d %d %d, respawns %d, "
+               "blobs %d\n",
+               brain->state, brain->health, brain->swork[4], SFModBoss_EyeAlive(10), SFModBoss_EyeAlive(11),
+               SFModBoss_EyeAlive(sFreeEyes[0]), SFModBoss_EyeAlive(sFreeEyes[1]), SFModBoss_EyeAlive(sFreeEyes[2]),
+               SFModBoss_EyeAlive(sFreeEyes[3]), sBrainRespawns, blobs);
+        fflush(stdout);
+    }
+}
+
 // fox_ti.c
 extern s32* D_i5_801BBEF0;
 
@@ -1775,6 +2359,9 @@ void SFModBoss_NewPlaythrough(void) {
     sSyPhaseB = false;
     sSyRespawn[1] = sSyRespawn[2] = 0;
     sArcs[0] = sArcs[1] = sArcs[2] = -1;
+    sBrainFightOn = false;
+    sBrainRespawns = 0;
+    sFreeEyes[0] = sFreeEyes[1] = sFreeEyes[2] = sFreeEyes[3] = -1;
 }
 
 void SFModBoss_OnNewActor(void* actorPtr) {
@@ -1845,6 +2432,9 @@ void SFModBoss_Update(void) {
             break;
         case LEVEL_VENOM_2:
             SFModBoss_Venom2Update();
+            break;
+        case LEVEL_VENOM_ANDROSS:
+            SFModBoss_AndrossUpdate();
             break;
         default:
             break;
