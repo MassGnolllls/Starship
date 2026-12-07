@@ -56,6 +56,19 @@ bool SFModBoss_TeamAttacksBoss(void);
 void SFModBoss_VulkainCooldown(void* boss);
 void SFModBoss_VulkainFireArcs(float x, float z);
 
+// Macbeth (the boss is OBJ_ACTOR_207; its spears are OBJ_ACTOR_MA_SPEAR)
+bool SFModBoss_MacbethAttackNow(int32_t mask);
+int32_t SFModBoss_MacbethBombMask(int32_t mask);
+int32_t SFModBoss_MacbethBombCount(int32_t count);
+int32_t SFModBoss_MacbethSpears(int32_t count);
+void SFModBoss_MacbethSpearVolley(void);
+void SFModBoss_MacbethSpearSetup(void* spear);
+float SFModBoss_MacbethSpearX(void* spear, float x);
+float SFModBoss_MacbethSpearZ(void* spear, float z);
+float SFModBoss_MacbethSpearRotZ(void* spear, float rotZ);
+float SFModBoss_MacbethSpearStickY(void* spear, float y);
+bool SFModBoss_MacbethSpearExplode(void* spear);
+
 // Sector X
 void SFModBoss_SpyborgFaster(void* boss, int32_t kind, int32_t keyFrame);
 float SFModBoss_SpyborgFistTurn(void* boss, float step, bool left);

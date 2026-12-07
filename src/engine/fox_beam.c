@@ -2023,7 +2023,8 @@ void PlayerShot_ApplyExplosionDamage(PlayerShot* shot, s32 damage) {
                     actor->dmgType = DMG_EXPLOSION;
                     actor->dmgPart = 0;
                     actor->dmgSource = shot->sourceId + 1;
-                    actor->damage = damage;
+                    // @mod: difficulty (bosses that are actors take less damage)
+                    actor->damage = SFModGame_ScaleActorDamage(actor, shot->sourceId, damage);
                     if (actor->info.bonus != 0) {
                         shot->bonus++;
                     }

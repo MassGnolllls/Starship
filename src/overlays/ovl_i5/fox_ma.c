@@ -11,6 +11,7 @@
 #include "assets/ast_enmy_planet.h"
 // #include "prevent_bss_reordering2.h"
 #include "fox_record.h"
+#include "port/sfmod/SFModBoss.h" // @mod: difficulty
 
 typedef struct {
     /* 0x00 */ f32 unk_00;
@@ -4353,7 +4354,8 @@ void Macbeth_Actor207_Update(Actor207* this) {
                     break;
                 }
 
-                if ((var_v1 & gGameFrameCount) == 0) {
+                // @mod: difficulty: shorter wait for the next attack (Medium/Hard)
+                if (SFModBoss_MacbethAttackNow(var_v1)) {
                     if ((D_i5_801BE320[9] > 0) || (D_i5_801BE320[10] > 0)) {
                         if (this->timer_0C0 == 0) {
                             this->timer_0C0 = 1500;
@@ -4675,6 +4677,9 @@ void Macbeth_Actor207_Update(Actor207* this) {
                         var_s0 = 10;
                         break;
                 }
+                // @mod: difficulty: bombs twice as fast and two (Hard three) times as many
+                var_v0 = SFModBoss_MacbethBombMask(var_v0);
+                var_s0 = SFModBoss_MacbethBombCount(var_s0);
 
                 if ((var_v0 & gGameFrameCount) == 0) {
                     Macbeth_MaBombDrop_Spawn(this->obj.pos.x, this->obj.pos.y - 90.0f, this->obj.pos.z - 50.0f,
@@ -4785,7 +4790,9 @@ void Macbeth_Actor207_Update(Actor207* this) {
 
                 spC6 = RAND_INT(5.0f);
 
-                for (i = 0; i < 10; i++) {
+                // @mod: difficulty: more spears (Hard: some come down lying)
+                SFModBoss_MacbethSpearVolley();
+                for (i = 0; i < SFModBoss_MacbethSpears(10); i++) {
                     Macbeth_MaSpear_Spawn(this->vwork[0].x, this->vwork[0].y + 100.0f, this->vwork[0].z,
                                           RAND_FLOAT_CENTERED(35.0f), RAND_FLOAT(80) + 90.0f, RAND_RANGE(-72.0f, 8.0f),
                                           spC6);
@@ -5982,13 +5989,19 @@ void Macbeth_MaSpear_Update(MaSpear* this) {
                             break;
                     }
 
-                    Math_SmoothStepToF(&this->obj.pos.x,
-                                       gPlayer[0].pos.x + D_i5_801BA570[this->iwork[2]][this->iwork[1]] / var_v0, 0.2f,
-                                       30.0f, 0.01f);
-                    Math_SmoothStepToF(&this->obj.pos.z,
-                                       gPlayer[0].trueZpos - D_i5_801BA638[this->iwork[2]][this->iwork[1]] / var_v0,
-                                       0.2f, 40.0f, 0.01f);
-                    Math_SmoothStepToF(&this->obj.rot.z, RAND_FLOAT_CENTERED(15.0f), 0.1f, 10.0f, 0.01f);
+                    // @mod: difficulty: the extra spears' places, lying spears
+                    Math_SmoothStepToF(
+                        &this->obj.pos.x,
+                        gPlayer[0].pos.x +
+                            SFModBoss_MacbethSpearX(this, D_i5_801BA570[this->iwork[2]][this->iwork[1]]) / var_v0,
+                        0.2f, 30.0f, 0.01f);
+                    Math_SmoothStepToF(
+                        &this->obj.pos.z,
+                        gPlayer[0].trueZpos -
+                            SFModBoss_MacbethSpearZ(this, D_i5_801BA638[this->iwork[2]][this->iwork[1]]) / var_v0,
+                        0.2f, 40.0f, 0.01f);
+                    Math_SmoothStepToF(&this->obj.rot.z, SFModBoss_MacbethSpearRotZ(this, RAND_FLOAT_CENTERED(15.0f)),
+                                       0.1f, 10.0f, 0.01f);
 
                     if (this->fwork[2] < 1.0f) {
                         this->fwork[2] += 0.02;
@@ -5996,16 +6009,17 @@ void Macbeth_MaSpear_Update(MaSpear* this) {
                 }
             }
 
+            // @mod: difficulty: a lying spear stops at its own height
             if ((Object_CheckCollision(this->index, &this->obj.pos, &sp3C, 1) != 0) ||
-                (this->obj.pos.y < (gGroundHeight + 200.0f))) {
+                (this->obj.pos.y < SFModBoss_MacbethSpearStickY(this, gGroundHeight + 200.0f))) {
                 AUDIO_PLAY_SFX(NA_SE_OB_SPEAR_STICK, this->sfxSource, 4);
                 gControllerRumbleFlags[gMainController] = 1;
                 gControllerRumbleTimers[gMainController] = 5;
                 this->vel.x = 0.0f;
                 this->vel.y = 0.0f;
                 this->vel.z = 0.0f;
-                if (this->obj.pos.y < gGroundHeight + 200.0f) {
-                    this->obj.pos.y = gGroundHeight + 200.0f;
+                if (this->obj.pos.y < SFModBoss_MacbethSpearStickY(this, gGroundHeight + 200.0f)) {
+                    this->obj.pos.y = SFModBoss_MacbethSpearStickY(this, gGroundHeight + 200.0f);
                 }
                 this->state = 1;
             }
@@ -6033,6 +6047,11 @@ void Macbeth_MaSpear_Update(MaSpear* this) {
 
                 if (this->health <= 0) {
                     Effect_SpawnTimedSfxAtPos(&this->obj.pos, NA_SE_EN_EXPLOSION_S);
+                    // @mod: difficulty: a lying spear explodes along its length
+                    if (SFModBoss_MacbethSpearExplode(this)) {
+                        Object_Kill(&this->obj, this->sfxSource);
+                        break;
+                    }
                     func_effect_8007D2C8(this->obj.pos.x + RAND_FLOAT_CENTERED(20.0f), this->obj.pos.y - 200.0f,
                                          this->obj.pos.z, 8.0f);
                     func_effect_8007D2C8(this->obj.pos.x + RAND_FLOAT_CENTERED(20.0f), this->obj.pos.y, this->obj.pos.z,
@@ -6098,6 +6117,7 @@ void Macbeth_MaSpear_Setup(MaSpear* this, f32 xPos, f32 yPos, f32 zPos, f32 arg4
     this->timer_0BC = 0;
     this->iwork[1] = D_i5_801BE320[24]++;
     this->iwork[2] = arg7;
+    SFModBoss_MacbethSpearSetup(this); // @mod: difficulty: extra spears (iwork[1] stays below 10), lying ones
 
     if (D_i5_801BA570[this->iwork[2]][this->iwork[1]] < 0.0f) {
         this->obj.rot.z = -180.0f;

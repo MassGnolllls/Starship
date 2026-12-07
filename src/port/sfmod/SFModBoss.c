@@ -943,6 +943,211 @@ static void SFModBoss_SolarUpdate(void) {
 }
 
 /* ------------------------------------------------------------------------------------------------
+ * Macbeth: the boss robot on the train (OBJ_ACTOR_207, an actor and not a boss object)
+ *  the spear attack (the spears stick in the ground like pillars) shoots 50% (Hard 100%) more spears: a second
+ *  row a bit to the side and farther ahead (Medium: every second place of the first row). Hard: 20% of the
+ *  spears come down lying, anywhere between the ground and the height the Landmaster can hover at
+ *  attack cooldown -25% (Hard -50%); bombs twice as fast and twice (Hard three times) as many
+ * MaSpear: iwork[1] its place in the pattern (always < 10), iwork[20] the mod's flags, fwork[20]/[21] the extra
+ * row's x/z shift, fwork[22] the lying spear's height above the ground
+ * ------------------------------------------------------------------------------------------------ */
+
+#define SF_SPEAR_EXTRA 1
+#define SF_SPEAR_LYING 2
+
+static u32 sLyingSpears; // bit n: spear n of the current volley comes down lying
+
+bool SFModBoss_MacbethAttackNow(int32_t mask) {
+    // the boss attacks when the frame counter is a multiple of mask + 1 (usually 256)
+    u32 period = (u32) mask + 1;
+
+    if (SFModBoss_On()) {
+        period = (u32) (period * SFModBoss_Pick(1.0f, 0.75f, 0.5f) + 0.5f);
+        if (period < 1) {
+            period = 1;
+        }
+    }
+    return ((u32) gGameFrameCount % period) == 0;
+}
+
+int32_t SFModBoss_MacbethBombMask(int32_t mask) {
+    // a bomb every (mask + 1) frames: half the time
+    if (!SFModBoss_On()) {
+        return mask;
+    }
+    mask = (mask + 1) / 2 - 1;
+    return (mask < 0) ? 0 : mask;
+}
+
+int32_t SFModBoss_MacbethBombCount(int32_t count) {
+    if (!SFModBoss_On()) {
+        return count;
+    }
+    return count * (SFModGame_Hard() ? 3 : 2);
+}
+
+int32_t SFModBoss_MacbethSpears(int32_t count) {
+    if (!SFModBoss_On()) {
+        return count;
+    }
+    return SFModGame_Hard() ? (count * 2) : (count + count / 2);
+}
+
+void SFModBoss_MacbethSpearVolley(void) {
+    s32 total = SFModBoss_MacbethSpears(10);
+    s32 lying;
+
+    sLyingSpears = 0;
+    if (SFModBoss_On() && SFModGame_Hard()) {
+        // exactly 20% of them
+        lying = total / 5;
+        while (lying > 0) {
+            s32 n = SFModBoss_Rand() % total;
+
+            if (!(sLyingSpears & (1u << n))) {
+                sLyingSpears |= 1u << n;
+                lying--;
+            }
+        }
+    }
+    if (sBossDebug) {
+        printf("[SFBoss] frame %d: Macbeth spears %d, lying %08X\n", gGameFrameCount, total, sLyingSpears);
+        fflush(stdout);
+    }
+}
+
+void SFModBoss_MacbethSpearSetup(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    s32 n = a->iwork[1]; // its number in the volley
+
+    a->iwork[20] = 0;
+    a->fwork[20] = a->fwork[21] = a->fwork[22] = 0.0f;
+    if (n >= 10) {
+        s32 extras = SFModBoss_MacbethSpears(10) - 10;
+        s32 k = n - 10;
+
+        // the second row: Medium every second place of the pattern, Hard all of them
+        a->iwork[1] = ((extras <= 5) ? (k * 2) : k) % 10;
+        a->iwork[20] |= SF_SPEAR_EXTRA;
+        a->fwork[20] = 50.0f;
+        a->fwork[21] = 400.0f;
+    }
+    if ((n < 32) && (sLyingSpears & (1u << n))) {
+        a->iwork[20] |= SF_SPEAR_LYING;
+        // its middle: from lying on the ground up to the Landmaster's hover height (about 380 above the ground)
+        a->fwork[22] = 25.0f + SFModBoss_RandF() * 355.0f;
+    }
+}
+
+float SFModBoss_MacbethSpearX(void* actorPtr, float x) {
+    return x + ((Actor*) actorPtr)->fwork[20];
+}
+
+float SFModBoss_MacbethSpearZ(void* actorPtr, float z) {
+    return z + ((Actor*) actorPtr)->fwork[21];
+}
+
+float SFModBoss_MacbethSpearRotZ(void* actorPtr, float rotZ) {
+    Actor* a = (Actor*) actorPtr;
+
+    if (a->iwork[20] & SF_SPEAR_LYING) {
+        // from upside down (+-180) to lying (+-90) instead of standing (0); the hitbox turns with it
+        return ((a->obj.rot.z < 0.0f) ? -90.0f : 90.0f) + rotZ;
+    }
+    return rotZ;
+}
+
+float SFModBoss_MacbethSpearStickY(void* actorPtr, float y) {
+    Actor* a = (Actor*) actorPtr;
+
+    if (a->iwork[20] & SF_SPEAR_LYING) {
+        return gGroundHeight + a->fwork[22];
+    }
+    return y;
+}
+
+bool SFModBoss_MacbethSpearExplode(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    s32 i;
+
+    if (!(a->iwork[20] & SF_SPEAR_LYING)) {
+        return false;
+    }
+    for (i = 0; i < 4; i++) {
+        func_effect_8007D2C8(a->obj.pos.x - 300.0f + i * 200.0f, a->obj.pos.y + SFModBoss_RandCentered(20.0f),
+                             a->obj.pos.z, (i < 2) ? 8.0f : 7.0f);
+    }
+    return true;
+}
+
+// fox_ma.c
+extern s16 D_i5_801BE320[35];
+
+static void SFModBoss_MacbethUpdate(void) {
+    static s32 sLastState = -1;
+    static bool sTestArmsDone = false;
+    s32 spears = 0;
+    s32 lying = 0;
+    s32 bombs = 0;
+    s32 boss = -1;
+    s32 i;
+
+    // tests only: SFMOD_TEST_PHASE=2 takes the boss's arms away when the fight starts (the bomb attacks)
+    if ((SFModBoss_TestPhase() == 2) && !sTestArmsDone && (D_i5_801BE320[16] != 0)) {
+        sTestArmsDone = true;
+        D_i5_801BE320[9] = 0;
+        D_i5_801BE320[10] = 0;
+    }
+    // tests only: SFMOD_TEST_PHASE=3: no grab attacks (the spear attack whenever it can)
+    if ((SFModBoss_TestPhase() == 3) && (D_i5_801BE320[16] != 0)) {
+        D_i5_801BE320[26] = 0;
+    }
+    // tests only: after a test jump (SFMOD_TEST_JUMP_OBJ) the boss doesn't notice where it is: start it
+    if ((SFModBoss_TestPhase() >= 1) && (gPlayer[0].trueZpos < -100500.0f)) {
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            if ((gActors[i].obj.status == OBJ_ACTIVE) && (gActors[i].obj.id == OBJ_ACTOR_207) &&
+                (gActors[i].state == 0) && (gActors[i].iwork[1] == 0) &&
+                (fabsf(gActors[i].obj.pos.z - gPlayer[0].trueZpos) < 2500.0f)) {
+                gActors[i].iwork[1] = 1;
+            }
+        }
+    }
+    if (!sBossDebug) {
+        return;
+    }
+    for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+        Actor* a = &gActors[i];
+
+        if (a->obj.status == OBJ_FREE) {
+            continue;
+        }
+        if (a->obj.id == OBJ_ACTOR_MA_SPEAR) {
+            spears++;
+            if (a->iwork[20] & SF_SPEAR_LYING) {
+                lying++;
+            }
+        } else if (a->obj.id == OBJ_ACTOR_MA_BOMBDROP) {
+            bombs++;
+        } else if (a->obj.id == OBJ_ACTOR_207) {
+            boss = i;
+        }
+    }
+    if ((boss >= 0) && ((gActors[boss].state != sLastState) || ((gGameFrameCount % 60) == 0))) {
+        Actor* b = &gActors[boss];
+
+        if (b->state != sLastState) {
+            printf("[SFBoss] frame %d: Macbeth boss state %d -> %d\n", gGameFrameCount, sLastState, b->state);
+        }
+        sLastState = b->state;
+        printf("[SFBoss] frame %d: Macbeth boss state %d pos %.0f %.0f %.0f, fox %.0f %.0f %.0f ground %.0f, "
+               "spears %d (lying %d) bombs %d\n",
+               gGameFrameCount, b->state, b->obj.pos.x, b->obj.pos.y, b->obj.pos.z, gPlayer[0].pos.x, gPlayer[0].pos.y,
+               gPlayer[0].trueZpos, gGroundHeight, spears, lying, bombs);
+        fflush(stdout);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
  * The team in boss fights with fighters around: it takes them on (and still keeps out of the boss fight)
  * ------------------------------------------------------------------------------------------------ */
 
@@ -1017,8 +1222,10 @@ void SFModBoss_OnNewActor(void* actorPtr) {
 }
 
 bool SFModBoss_ActorIsBossPart(void* actorPtr) {
-    (void) actorPtr;
-    return false;
+    Actor* a = (Actor*) actorPtr;
+
+    // Macbeth's boss is an actor
+    return (gCurrentLevel == LEVEL_MACBETH) && (a->obj.id == OBJ_ACTOR_207);
 }
 
 bool SFModBoss_ActorHasOwnFireRules(void* actorPtr) {
@@ -1028,6 +1235,8 @@ bool SFModBoss_ActorHasOwnFireRules(void* actorPtr) {
         case OBJ_ACTOR_MISSILE_SEEK_TEAM:
         case OBJ_ACTOR_MISSILE_SEEK_PLAYER:
             return true; // bosses' missiles
+        case OBJ_ACTOR_207:
+            return gCurrentLevel == LEVEL_MACBETH; // Macbeth's boss
         default:
             return false;
     }
@@ -1058,6 +1267,9 @@ void SFModBoss_Update(void) {
             break;
         case LEVEL_SOLAR:
             SFModBoss_SolarUpdate();
+            break;
+        case LEVEL_MACBETH:
+            SFModBoss_MacbethUpdate();
             break;
         default:
             break;
@@ -1097,7 +1309,9 @@ void SFModBoss_TestCheckpoint(void) {
     for (i = 0; (i < 10000) && (list[i].id > OBJ_INVALID); i++) {
         bool match = (list[i].id == want);
 
-        if (getenv("SFMOD_TEST_DUMP_OBJECTS") && (list[i].id >= OBJ_BOSS_START) && (list[i].id < OBJ_ITEM_START)) {
+        if (getenv("SFMOD_TEST_DUMP_OBJECTS") &&
+            (((list[i].id >= OBJ_BOSS_START) && (list[i].id < OBJ_ITEM_START)) ||
+             (atoi(getenv("SFMOD_TEST_DUMP_OBJECTS")) == 2))) {
             printf("[SFBoss] level %d object %d: id %d z %.0f x %d y %d\n", gCurrentLevel, i, list[i].id, list[i].zPos1,
                    list[i].xPos, list[i].yPos);
         }
