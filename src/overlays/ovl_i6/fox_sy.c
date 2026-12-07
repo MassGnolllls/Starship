@@ -6,6 +6,7 @@
 
 #include "global.h"
 #include "assets/ast_sector_y.h"
+#include "port/sfmod/SFModBoss.h" // @mod
 #include "fox_record.h"
 
 #define SHOGUN_SHIP (0)
@@ -113,6 +114,8 @@ void SectorY_SyShogun_Init(SyShogun* this) {
         SectorY_80198244(this);
         this->timer_056 = 250;
     }
+
+    SFModBoss_ShogunInit(this); // @mod: Medium/Hard - faster mid-bosses
 
     if (gLevelMode == LEVELMODE_ON_RAILS) {
         if (gPlayer[0].state == PLAYERSTATE_ACTIVE) {
@@ -422,6 +425,9 @@ void SectorY_80198F5C(SyShogun* this) {
     f32 zDisplacement;
     s32 i;
 
+    if (SFModBoss_ShogunHit(this)) { // @mod: Medium/Hard - mid-bosses that came back die without a cutscene
+        return;
+    }
     this->timer_05C = 20;
     Effect_Effect390_Spawn(this->obj.pos.x, this->obj.pos.y, this->obj.pos.z, this->vel.x, this->vel.y, this->vel.z,
                            0.1f, 10);
@@ -1291,9 +1297,9 @@ void SectorY_8019BC14(SyShogun* this) {
     }
 
     if (this->index == 0) {
-        this->timer_052 = RAND_INT(20.0f) + 15;
+        this->timer_052 = SFModBoss_ShogunFireTimer(this, RAND_INT(20.0f) + 15); // @mod
     } else {
-        this->timer_052 = RAND_INT(20.0f) + 25;
+        this->timer_052 = SFModBoss_ShogunFireTimer(this, RAND_INT(20.0f) + 25); // @mod
     }
 }
 

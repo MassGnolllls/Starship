@@ -8,6 +8,7 @@
 #include "assets/ast_arwing.h"
 #include "assets/ast_corneria.h"
 #include "fox_co.h"
+#include "port/sfmod/SFModBoss.h" // @mod
 #include "port/hooks/Events.h"
 #include "fox_record.h"
 
@@ -402,7 +403,7 @@ ObjectId Corneria_CoGranga_ChooseMissileTarget(CoGranga* this) {
     if (this->swork[GRANGA_MISSILE_COUNT] >= 5) {
         this->swork[GRANGA_MISSILE_COUNT] = 0;
         return OBJ_ACTOR_MISSILE_SEEK_PLAYER;
-    } else if (ActorMissileSeek_ModeCheck(0) < 4) {
+    } else if (ActorMissileSeek_ModeCheck(0) < 4 * SFModBoss_GrangaMissiles()) { // @mod: was < 4
         return OBJ_ACTOR_MISSILE_SEEK_TEAM;
     } else {
         return 0;
@@ -422,22 +423,34 @@ void Corneria_CoGranga_Attack(CoGranga* this) {
         case GRANGA_ATTACK_IDLE:
             break;
 
-        case GRANGA_ATTACK_MISSILES:
-            objId = Corneria_CoGranga_ChooseMissileTarget(this);
-            if (objId != 0) {
-                if (this->swork[GRANGA_RIGHT_ARM_DMG_IND] != DMG_DESTROYED) {
-                    Corneria_BossMissile_Spawn(sCoGrangaWork[GRANGA_WORK_00], sCoGrangaWork[GRANGA_WORK_01],
-                                               sCoGrangaWork[GRANGA_WORK_02], 65.0f, 0.0f,
-                                               sCoGrangaWork[GRANGA_WORK_16] + this->obj.rot.y, 0, 0, objId);
-                }
-                if (this->swork[GRANGA_LEFT_ARM_DMG_IND] != DMG_DESTROYED) {
-                    Corneria_BossMissile_Spawn(sCoGrangaWork[GRANGA_WORK_06], sCoGrangaWork[GRANGA_WORK_07],
-                                               sCoGrangaWork[GRANGA_WORK_08], 65.0f, 0.0f,
-                                               sCoGrangaWork[GRANGA_WORK_16] + this->obj.rot.y, 0, 0, objId);
+        case GRANGA_ATTACK_MISSILES: {
+            // @mod: Medium/Hard 3x/5x as many rockets, fanned out
+            s32 sfCount = SFModBoss_GrangaMissiles();
+            s32 sfK;
+
+            for (sfK = 0; sfK < sfCount; sfK++) {
+                f32 sfYaw = (sfK - (sfCount - 1) / 2.0f) * 15.0f;
+                f32 sfPitch = (sfCount > 1) ? ((sfK % 2) ? -8.0f : 8.0f) : 0.0f;
+
+                objId = Corneria_CoGranga_ChooseMissileTarget(this);
+                if (objId != 0) {
+                    if (this->swork[GRANGA_RIGHT_ARM_DMG_IND] != DMG_DESTROYED) {
+                        Corneria_BossMissile_Spawn(sCoGrangaWork[GRANGA_WORK_00], sCoGrangaWork[GRANGA_WORK_01],
+                                                   sCoGrangaWork[GRANGA_WORK_02], 65.0f, sfPitch,
+                                                   sCoGrangaWork[GRANGA_WORK_16] + this->obj.rot.y + sfYaw, 0, 0,
+                                                   objId);
+                    }
+                    if (this->swork[GRANGA_LEFT_ARM_DMG_IND] != DMG_DESTROYED) {
+                        Corneria_BossMissile_Spawn(sCoGrangaWork[GRANGA_WORK_06], sCoGrangaWork[GRANGA_WORK_07],
+                                                   sCoGrangaWork[GRANGA_WORK_08], 65.0f, sfPitch,
+                                                   sCoGrangaWork[GRANGA_WORK_16] + this->obj.rot.y - sfYaw, 0, 0,
+                                                   objId);
+                    }
                 }
             }
             this->swork[GRANGA_ATTACK_STATE] = GRANGA_ATTACK_IDLE;
             break;
+        }
 
         case GRANGA_ATTACK_LASERS:
             Corneria_CoGranga_ShootLaser(this, 40.0f, 228.0f, 212.0f);
@@ -2270,6 +2283,8 @@ void Corneria_CoCarrier_Update(CoCarrier* this) {
                 }
                 break;
         }
+
+        SFModBoss_CarrierUpdate(this, sp84); // @mod: Medium/Hard - all hatches open together
 
         temp_a0 = (float*) SEGMENTED_TO_VIRTUAL(aCoCarrierUpperHitbox);
         temp_a1 = (float*) SEGMENTED_TO_VIRTUAL(aCoCarrierBottomHitbox);

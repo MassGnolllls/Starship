@@ -1,4 +1,5 @@
 #include "port/sfmod/SFModGame.h"
+#include "port/sfmod/SFModBoss.h"
 #include "sf64math.h"
 #include "fox_hud.h"
 #include "prevent_bss_reordering.h"
@@ -4116,7 +4117,7 @@ bool ActorTeamBoss_Attack(ActorTeamBoss* this) {
 
     if ((fabsf(this->obj.pos.x - this->fwork[4]) < 2000.0f) && (fabsf(this->obj.pos.z - this->fwork[6]) < 2000.0f)) {
         this->iwork[6]++;
-        if (this->iwork[6] >= 9) {
+        if (this->iwork[6] >= SFModBoss_TeamAttackGap()) { // @mod: was 9 (more effort in some boss fights)
             this->iwork[0] = 1;
             this->iwork[6] = 0;
         }

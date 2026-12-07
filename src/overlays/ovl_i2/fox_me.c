@@ -5,6 +5,7 @@
  */
 
 #include "global.h"
+#include "port/sfmod/SFModBoss.h" // @mod
 #include "assets/ast_meteo.h"
 #include "fox_record.h"
 
@@ -506,7 +507,7 @@ void Meteo_MeCrusherShield_Update(MeCrusherShield* this) {
             if (this->dmgType == DMG_BEAM) {
                 this->dmgType = DMG_NONE;
                 this->timer_054 = 5;
-                this->swork[0] += 32;
+                this->swork[0] += SFModBoss_MeteoCounterCharge(32); // @mod: Medium 2x, Hard 4x as fast
 
                 Audio_SetTransposeAndPlaySfx(this->sfxSource, NA_SE_EN_GRN_BEAM_CHARGE, this->work_04A);
 
@@ -541,6 +542,7 @@ void Meteo_MeCrusherShield_Update(MeCrusherShield* this) {
                                            this->obj.rot.z - 45.0f);
                     Meteo_Effect370_Spawn1(this->obj.pos.x + dest.y, this->obj.pos.y - dest.x, this->obj.pos.z + dest.z,
                                            (this->obj.rot.z - 45.0f) + 90.0f);
+                    SFModBoss_MeteoCounterFired(); // @mod: Medium/Hard - the counter attack aims at Fox
                 }
             }
             break;
@@ -774,9 +776,11 @@ void Meteo_Effect370_Update(Effect370* this) {
 
         Matrix_MultVec3f(gCalcMatrix, &src, &dest);
 
-        this->vel.x = dest.x;
-        this->vel.y = dest.y;
-        this->vel.z = dest.z;
+        if (!SFModBoss_MeteoCounterAimed(this)) { // @mod: aimed ones keep their way
+            this->vel.x = dest.x;
+            this->vel.y = dest.y;
+            this->vel.z = dest.z;
+        }
 
         if ((gGameFrameCount % 2) == 0) {
             Meteo_Effect370_Spawn3(this->obj.pos.x, this->obj.pos.y, this->obj.pos.z, this->obj.rot.x, this->obj.rot.y,
@@ -1333,7 +1337,7 @@ void Meteo_MeCrusher_Update(MeCrusher* this) {
             }
             if (this->timer_050 == 0) {
                 this->state = 5;
-                this->timer_050 = 70;
+                this->timer_050 = SFModBoss_MeteoCooldown(70); // @mod: Medium -50%, Hard -80%
             }
             break;
 
@@ -1423,7 +1427,7 @@ void Meteo_MeCrusher_Update(MeCrusher* this) {
                         SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_FANFARE, 1);
                     } else {
                         this->state = 5;
-                        this->timer_050 = 70;
+                        this->timer_050 = SFModBoss_MeteoCooldown(70); // @mod: Medium -50%, Hard -80%
                     }
                 }
             }
@@ -1507,7 +1511,7 @@ void Meteo_MeCrusher_Update(MeCrusher* this) {
             if (this->timer_050 == 0) {
                 this->fwork[15] -= 0.1f;
                 if (this->fwork[15] < -1.0f) {
-                    this->timer_050 = 40;
+                    this->timer_050 = SFModBoss_MeteoDrill(40); // @mod: Medium +50%, Hard +100%
                     this->state = 10;
                 }
             }

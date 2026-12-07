@@ -111,6 +111,8 @@ void SFModGame_OnEventScript(void* actor, const char* scriptTable);
 void SFModGame_OnEventShotAction(void* actor, int32_t action);
 // a copy of the shot effect (Hard: twice as many bullets), turned by yawOffset degrees
 void SFModGame_DoubleShot(void* effect, float yawOffset);
+// turn a shot effect's flight by yaw / pitch degrees
+void SFModGame_TurnShot(void* effect, float yaw, float pitch);
 
 void SFModGame_Update(void); // once per game frame while playing
 // Game_SetGameState faded all sounds out / Play_InitLevel: the sounds of a level the mod started

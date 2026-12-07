@@ -1,5 +1,6 @@
 // #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "port/sfmod/SFModBoss.h" // @mod
 #include "assets/ast_sector_x.h"
 
 s32 D_i2_80195D80;
@@ -636,6 +637,7 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
             Math_SmoothStepToF(&this->fwork[0], 1.0f, 1.0f, 0.05f, 0);
 
             this->animFrame++;
+            SFModBoss_SpyborgFaster(this, 1, 60); // @mod: Medium/Hard - punches faster
             if (this->animFrame >= Animation_GetFrameCount(&D_SX_60123BC)) {
                 this->animFrame = 0;
                 this->state = 3;
@@ -672,6 +674,7 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
             Math_SmoothStepToF(&this->fwork[0], 1.0f, 1.0f, 0.05f, 0);
 
             this->animFrame++;
+            SFModBoss_SpyborgFaster(this, 1, 60); // @mod: Medium/Hard - punches faster
             if (this->animFrame >= Animation_GetFrameCount(&D_SX_6013798)) {
                 this->animFrame = 0;
                 this->fwork[0] = 0.0f;
@@ -734,9 +737,8 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
 
             sp60 = fabsf(this->obj.pos.x + this->fwork[8] - gPlayer[0].pos.x) * 0.1f;
 
-            if (sp60 > 5.0f) {
-                sp60 = 5.0f;
-            }
+            // @mod: the clamp to 5 is in SFModBoss_SpyborgFistTurn
+            sp60 = SFModBoss_SpyborgFistTurn(this, sp60, false); // @mod: aimed at Fox
 
             if ((this->obj.pos.x + this->fwork[8]) < gPlayer[0].pos.x) {
                 this->fwork[29] += sp60;
@@ -748,9 +750,8 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
 
             sp60 = fabsf((this->obj.pos.y + this->fwork[9]) - gPlayer[0].pos.y) * 0.1f;
 
-            if (sp60 > 5.0f) {
-                sp60 = 5.0f;
-            }
+            // @mod: the clamp to 5 is in SFModBoss_SpyborgFistTurn
+            sp60 = SFModBoss_SpyborgFistTurn(this, sp60, false); // @mod: aimed at Fox
 
             if ((this->obj.pos.y + this->fwork[9]) < gPlayer[0].pos.y) {
                 this->fwork[30] += sp60;
@@ -762,9 +763,8 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
 
             sp60 = fabsf((this->obj.pos.x + this->fwork[11]) - gPlayer[0].pos.x) * 0.1f;
 
-            if (sp60 > 5.0f) {
-                sp60 = 5.0f;
-            }
+            // @mod: the clamp to 5 is in SFModBoss_SpyborgFistTurn
+            sp60 = SFModBoss_SpyborgFistTurn(this, sp60, true); // @mod: aimed at Fox
 
             if ((this->obj.pos.x + this->fwork[11]) < gPlayer[0].pos.x) {
                 this->fwork[32] += sp60;
@@ -776,9 +776,8 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
 
             sp60 = fabsf((this->obj.pos.y + this->fwork[12]) - gPlayer[0].pos.y) * 0.1f;
 
-            if (sp60 > 5.0f) {
-                sp60 = 5.0f;
-            }
+            // @mod: the clamp to 5 is in SFModBoss_SpyborgFistTurn
+            sp60 = SFModBoss_SpyborgFistTurn(this, sp60, true); // @mod: aimed at Fox
 
             if ((this->obj.pos.y + this->fwork[12]) < gPlayer[0].pos.y) {
                 this->fwork[33] += sp60;
@@ -788,10 +787,10 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
                 this->fwork[33] -= sp60;
             }
 
-            Math_SmoothStepToF(&this->fwork[31], 4000.0f, 1.0f, 80.0f, 0);
+            Math_SmoothStepToF(&this->fwork[31], 4000.0f, 1.0f, 80.0f * SFModBoss_SpyborgFistSpeed(), 0); // @mod
 
             if (this->timer_050 < 70) {
-                Math_SmoothStepToF(&this->fwork[34], 4000.0f, 1.0f, 80.0f, 0);
+                Math_SmoothStepToF(&this->fwork[34], 4000.0f, 1.0f, 80.0f * SFModBoss_SpyborgFistSpeed(), 0); // @mod
             }
 
             if (this->timer_050 == 0) {
@@ -930,6 +929,7 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
 
             Math_SmoothStepToF(&this->fwork[0], 1.0f, 1.0f, 0.01f, 0);
             this->animFrame++;
+            SFModBoss_SpyborgFaster(this, 2, 70); // @mod: Medium/Hard - shorter wait before the throw
 
             if (this->animFrame >= Animation_GetFrameCount(&D_SX_601AA28)) {
                 this->animFrame = 0;
@@ -971,6 +971,10 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
                 if ((gBossFrameCount < 2200) || (gTeamShields[TEAM_ID_SLIPPY] <= 0)) {
                     if (this->health > 150) {
                         this->state = 8;
+                        if (SFModBoss_SpyborgNoTaunt()) { // @mod: Medium/Hard - straight to the next attack
+                            this->state = 9;
+                            this->timer_050 = 30;
+                        }
                     } else {
                         this->state = 35;
                         this->timer_050 = 400;
@@ -1109,13 +1113,14 @@ void SectorX_SxSpyborg_Update(SxSpyborg* this) {
     if (((this->swork[1] != 0) && (this->swork[3] > 0)) && ((this->fwork[4] < 45.0f) || (this->fwork[4] > 315.0f))) {
         this->swork[1]++;
         if (this->swork[1] > 40) {
-            if (this->swork[1] > 50) {
+            if (this->swork[1] > SFModBoss_SpyborgEyeEnd(50)) { // @mod: Medium/Hard 3x as long
                 this->swork[1] = 0;
             }
             Effect_EnemyLaser(OBJ_EFFECT_377, this->fwork[20] + this->obj.pos.x, this->fwork[21] + this->obj.pos.y,
                               this->fwork[22] + this->obj.pos.z, 100.0f);
             Effect_EnemyLaser(OBJ_EFFECT_377, this->fwork[23] + this->obj.pos.x, this->fwork[24] + this->obj.pos.y,
                               this->fwork[25] + this->obj.pos.z, 100.0f);
+            SFModBoss_SpyborgEyeSpread(); // @mod: Medium/Hard - spread wider
         }
     } else {
         this->swork[1] = 0;

@@ -23,6 +23,46 @@ bool SFModBoss_ActorHasOwnFireRules(void* actor);
 // the tougher fighters of the missions (Sector Z, Bolse, Venom 2): Star Wolf's stats, black on the radar
 bool SFModBoss_IsToughFighter(void* actor);
 
+// the mod's all-range fighters: one of them?, model (true: drawn), radar mark, twin lasers
+bool SFModBoss_IsFighter(void* actor);
+bool SFModBoss_DrawFighter(void* actor);
+int32_t SFModBoss_RadarType(void* actor, int32_t type);
+bool SFModBoss_FighterHasTwinLaser(void* actor);
+// a fight where the mod's fighters may shoot although no all-range event handler runs it (Corneria's Granga)
+bool SFModBoss_FightOn(void);
+// boss fights: a member of the boss team takes on the mod's fighters (true: it has one)
+bool SFModBoss_TeamFightsFighters(void* actor);
+
+// Corneria
+int32_t SFModBoss_GrangaMissiles(void); // rockets per arm and attack
+void SFModBoss_CarrierUpdate(void* boss, void* hatchPos);
+
+// Meteo
+int32_t SFModBoss_MeteoCounterCharge(int32_t base);
+void SFModBoss_MeteoCounterFired(void);
+bool SFModBoss_MeteoCounterAimed(void* effect);
+int32_t SFModBoss_MeteoCooldown(int32_t frames);
+int32_t SFModBoss_MeteoDrill(int32_t frames);
+
+// Sector Y
+void SFModBoss_ShogunInit(void* boss);
+int32_t SFModBoss_ShogunFireTimer(void* boss, int32_t frames);
+bool SFModBoss_ShogunHit(void* boss);
+bool SFModBoss_UpdateTurret(void* actor);
+int32_t SFModBoss_TeamAttackGap(void);
+bool SFModBoss_TeamAttacksBoss(void);
+
+// Sector X
+void SFModBoss_SpyborgFaster(void* boss, int32_t kind, int32_t keyFrame);
+float SFModBoss_SpyborgFistTurn(void* boss, float step, bool left);
+float SFModBoss_SpyborgFistSpeed(void);
+int32_t SFModBoss_SpyborgEyeEnd(int32_t end);
+void SFModBoss_SpyborgEyeSpread(void);
+bool SFModBoss_SpyborgNoTaunt(void);
+
+// tests only (SFMOD_TEST_JUMP_OBJ): Play_Init starts the level at an object of its list
+void SFModBoss_TestCheckpoint(void);
+
 #ifdef __cplusplus
 }
 #endif

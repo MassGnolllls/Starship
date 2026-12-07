@@ -3,16 +3,901 @@
 #include <string.h>
 #include "SFModBoss.h"
 #include "SFModGame.h"
+#include "SFModAI.h"
 #include "global.h"
+#include "assets/ast_enmy_planet.h"
+#include "assets/ast_enmy_space.h"
+#include "assets/ast_sector_y.h"
 
 /*
- * Medium and Hard: the rules of the single bosses and missions. Easy is the original game.
+ * Medium and Hard: the rules of the single bosses and missions (the user's spreadsheet). Easy is the original.
+ * The general rules (boss health +50%/+100%, Star Wolf, enemy fire) are in SFModGame.c.
+ *
+ * Fighters: all-range enemy fighters the mod adds (Corneria's Granga fight, Sector Z, Bolse, Venom 2). They are
+ * ordinary OBJ_ACTOR_ALLRANGE actors (aiType = their slot, like the levels' own enemies) marked in iwork[23];
+ * the dogfight AI flies them. Tough fighters have Star Wolf's stats and a black plane on the radar.
  */
+
+// fox_co.c
+extern void Corneria_CoCarrier_ChooseMissileTarget(Boss* this, f32 xPos, f32 yPos, f32 zPos, f32 arg4, s32 arg5,
+                                                   s32 eventType);
 
 static bool sBossDebug = false;
 
+static u32 sRng = 0x1234567;
+
+static u32 SFModBoss_Rand(void) {
+    sRng ^= sRng << 13;
+    sRng ^= sRng >> 17;
+    sRng ^= sRng << 5;
+    return sRng;
+}
+
+static f32 SFModBoss_RandF(void) {
+    return (SFModBoss_Rand() & 0xFFFFFF) / (f32) 0x1000000;
+}
+
+static f32 SFModBoss_RandCentered(f32 range) {
+    return (SFModBoss_RandF() - 0.5f) * range;
+}
+
+// Easy: e, Medium: m, Hard: h
+static f32 SFModBoss_Pick(f32 e, f32 m, f32 h) {
+    switch (SFModGame_Difficulty()) {
+        case SFDIFF_MEDIUM:
+            return m;
+        case SFDIFF_HARD:
+            return h;
+        default:
+            return e;
+    }
+}
+
+static bool SFModBoss_On(void) {
+    return gSFRun.active && !gVersusMode && SFModGame_Medium();
+}
+
+static void SFModBoss_Log(const char* text) {
+    if (sBossDebug) {
+        printf("[SFBoss] frame %d: %s\n", gGameFrameCount, text);
+        fflush(stdout);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Fighters
+ * ------------------------------------------------------------------------------------------------ */
+
+#define SFFIGHTER_TAG 0x5F460000u
+#define SFFIGHTER_SLOTS 60
+
+typedef enum {
+    SFFIGHTER_NONE,
+    SFFIGHTER_SMALL,   // Corneria (Medium): small ships
+    SFFIGHTER_STRONG,  // Corneria (Hard): stronger ships
+    SFFIGHTER_REGULAR, // Venom 2: the regular enemies of the Star Wolf fight
+    SFFIGHTER_TOUGH,   // Sector Z, Bolse, Venom 2 (Hard): Star Wolf's stats, black plane on the radar
+    SFFIGHTER_TURRET,  // Sector Y: stationary cannons from the boss' ship
+} SFFighterKind;
+
+static s32 SFModBoss_FighterKind(Actor* a) {
+    if ((a->obj.id == OBJ_ACTOR_ALLRANGE) && ((a->iwork[23] & 0xFFFF0000u) == SFFIGHTER_TAG)) {
+        return (s32) (a->iwork[23] & 0xFFFF);
+    }
+    return SFFIGHTER_NONE;
+}
+
+static s32 SFModBoss_CountFighters(s32 kind) {
+    s32 i;
+    s32 n = 0;
+
+    for (i = 0; i < SFFIGHTER_SLOTS; i++) {
+        if ((gActors[i].obj.status == OBJ_ACTIVE) && (SFModBoss_FighterKind(&gActors[i]) == kind)) {
+            n++;
+        }
+    }
+    return n;
+}
+
+// A fighter of the mod: chases target (AI360_FOX or an actor, -1: flies around) from (x, y, z), heading yRot
+static Actor* SFModBoss_SpawnFighter(s32 kind, f32 x, f32 y, f32 z, f32 yRot, s32 target) {
+    s32 i;
+
+    for (i = AI360_ENEMY; i < SFFIGHTER_SLOTS; i++) {
+        Actor* a = &gActors[i];
+
+        if (a->obj.status != OBJ_FREE) {
+            continue;
+        }
+        Actor_Initialize(a);
+        a->obj.status = OBJ_ACTIVE;
+        a->obj.id = OBJ_ACTOR_ALLRANGE;
+        a->obj.pos.x = x;
+        a->obj.pos.y = y;
+        a->obj.pos.z = z;
+        a->rot_0F4.y = yRot;
+        a->rot_0F4.x = 0.0f;
+        a->obj.rot.y = yRot;
+        a->aiType = i;
+        a->aiIndex = target;
+        a->state = (target >= 0) ? SF360_STATE_CHASE : SF360_STATE_ROAM;
+        a->iwork[2] = AI360_FOX;
+        a->fwork[0] = a->fwork[1] = 40.0f;
+        a->drawShadow = (gLevelType == LEVELTYPE_PLANET);
+        a->iwork[11] = 1;
+        a->iwork[23] = SFFIGHTER_TAG | kind;
+        switch (kind) {
+            case SFFIGHTER_SMALL:
+                a->health = 20;
+                a->itemDrop = DROP_SILVER_RING_33p;
+                break;
+            case SFFIGHTER_STRONG:
+                a->health = 60;
+                a->itemDrop = DROP_SILVER_RING_50p;
+                break;
+            case SFFIGHTER_REGULAR:
+                a->health = 30;
+                a->itemDrop = DROP_SILVER_RING_33p;
+                break;
+            case SFFIGHTER_TOUGH:
+                // Star Wolf's stats (the shields of Fox with three gold rings)
+                a->health = SFModGame_StarWolfHealth();
+                a->itemDrop = DROP_SILVER_STAR;
+                break;
+            case SFFIGHTER_TURRET:
+                a->health = 30;
+                a->itemDrop = DROP_SILVER_RING_50p;
+                a->state = SF360_STATE_ROAM;
+                a->aiIndex = -1;
+                a->fwork[0] = a->fwork[1] = 0.0f;
+                break;
+        }
+        Object_SetInfo(&a->info, a->obj.id);
+        if (kind == SFFIGHTER_TURRET) {
+            a->info.hitbox = SEGMENTED_TO_VIRTUAL(aSyLaserTurretHitbox);
+            a->drawShadow = false;
+        } else {
+            AUDIO_PLAY_SFX((kind == SFFIGHTER_TOUGH) ? NA_SE_EN_WOLF_ENGINE : NA_SE_EN_ENGINE_01, a->sfxSource, 4);
+        }
+        return a;
+    }
+    return NULL;
+}
+
+bool SFModBoss_IsFighter(void* actorPtr) {
+    return SFModBoss_FighterKind((Actor*) actorPtr) != SFFIGHTER_NONE;
+}
+
+bool SFModBoss_IsToughFighter(void* actorPtr) {
+    return SFModBoss_FighterKind((Actor*) actorPtr) == SFFIGHTER_TOUGH;
+}
+
+bool SFModBoss_DrawFighter(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+
+    switch (SFModBoss_FighterKind(a)) {
+        case SFFIGHTER_SMALL:
+        case SFFIGHTER_REGULAR:
+            gSPDisplayList(gMasterDisp++, aVenomFighter1DL);
+            Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, -60.0f, MTXF_APPLY);
+            Actor_DrawEngineGlow(a, EG_GREEN);
+            return true;
+        case SFFIGHTER_STRONG:
+            gSPDisplayList(gMasterDisp++, aVenomFighter2DL);
+            Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, -60.0f, MTXF_APPLY);
+            Actor_DrawEngineGlow(a, EG_ORANGE);
+            return true;
+        case SFFIGHTER_TOUGH:
+            gSPDisplayList(gMasterDisp++, (gLevelType == LEVELTYPE_PLANET) ? aVenomFighter2DL : aVenomFighter3DL);
+            Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, -60.0f, MTXF_APPLY);
+            Actor_DrawEngineGlow(a, EG_RED);
+            return true;
+        case SFFIGHTER_TURRET:
+            gSPDisplayList(gMasterDisp++, aSyLaserTurretDL);
+            return true;
+        default:
+            return false;
+    }
+}
+
+int32_t SFModBoss_RadarType(void* actorPtr, int32_t type) {
+    // the tough fighters: a black plane like Star Wolf's
+    return SFModBoss_IsToughFighter(actorPtr) ? AI360_WOLF : type;
+}
+
+bool SFModBoss_FighterHasTwinLaser(void* actorPtr) {
+    s32 kind = SFModBoss_FighterKind((Actor*) actorPtr);
+
+    return (kind == SFFIGHTER_STRONG) || (kind == SFFIGHTER_TOUGH);
+}
+
+// a target for a fighter: Fox or a member of the team that still flies (all-range team or the boss team)
+static s32 SFModBoss_FighterTarget(s32 n) {
+    s32 tries;
+
+    if ((n % 2) == 0) {
+        return AI360_FOX;
+    }
+    for (tries = 0; tries < 4; tries++) {
+        s32 t = 1 + ((n / 2 + tries) % 4);
+        Actor* a = &gActors[t];
+
+        if ((a->obj.status == OBJ_ACTIVE) && (a->health > 0) &&
+            ((a->obj.id == OBJ_ACTOR_TEAM_BOSS) || ((a->obj.id == OBJ_ACTOR_ALLRANGE) && (a->aiType >= AI360_FALCO) &&
+                                                    (a->aiType <= AI360_PEPPY)))) {
+            return t;
+        }
+    }
+    return AI360_FOX;
+}
+
+// the fight in which the mod's fighters may shoot (where no all-range event handler says so)
+bool SFModBoss_FightOn(void) {
+    return SFModBoss_On() && (gPlayer[0].state == PLAYERSTATE_ACTIVE) && (gCurrentLevel == LEVEL_CORNERIA) &&
+           (gLevelMode == LEVELMODE_ALL_RANGE);
+}
+
+// keep the fighters' targets valid (a team member that left)
+static void SFModBoss_UpdateFighters(void) {
+    static s32 sPrevStatus[SFFIGHTER_SLOTS];
+    s32 i;
+
+    for (i = AI360_ENEMY; i < SFFIGHTER_SLOTS; i++) {
+        Actor* a = &gActors[i];
+        s32 t;
+
+        if (sBossDebug && (a->obj.status != sPrevStatus[i]) && (a->obj.id == OBJ_ACTOR_ALLRANGE)) {
+            printf("[SFBoss]   actor %d status %d -> %d (kind %d health %d dmgSource %d dmgType %d pos %.0f %.0f %.0f, "
+                   "Fox %.0f %.0f %.0f, boss %.0f %.0f %.0f) frame %d\n",
+                   i, sPrevStatus[i], a->obj.status, SFModBoss_FighterKind(a), a->health, a->dmgSource, a->dmgType,
+                   a->obj.pos.x, a->obj.pos.y, a->obj.pos.z, gPlayer[0].pos.x, gPlayer[0].pos.y, gPlayer[0].trueZpos,
+                   gBosses[0].obj.pos.x, gBosses[0].obj.pos.y, gBosses[0].obj.pos.z, gGameFrameCount);
+            fflush(stdout);
+        }
+        sPrevStatus[i] = a->obj.status;
+        if ((a->obj.status != OBJ_ACTIVE) || (SFModBoss_FighterKind(a) == SFFIGHTER_NONE)) {
+            continue;
+        }
+        if (sBossDebug && ((gGameFrameCount % 120) == 0)) {
+            printf("[SFBoss]   fighter %d kind %d state %d target %d health %d pos %.0f %.0f %.0f dist %.0f\n", i,
+                   SFModBoss_FighterKind(a), a->state, a->aiIndex, a->health, a->obj.pos.x, a->obj.pos.y, a->obj.pos.z,
+                   sqrtf(SQ(a->obj.pos.x - gPlayer[0].pos.x) + SQ(a->obj.pos.z - gPlayer[0].trueZpos)));
+            fflush(stdout);
+        }
+        t = a->aiIndex;
+        if ((t > 0) && (t < SFFIGHTER_SLOTS) &&
+            ((gActors[t].obj.status != OBJ_ACTIVE) || (gActors[t].health <= 0) ||
+             ((gActors[t].obj.id == OBJ_ACTOR_TEAM_BOSS) && (gActors[t].state == 3)))) {
+            a->aiIndex = AI360_FOX;
+            a->state = SF360_STATE_CHASE;
+        }
+        if ((a->state == SF360_STATE_ROAM) && (gPlayer[0].state == PLAYERSTATE_ACTIVE) &&
+            (((gGameFrameCount + i) % 64) == 0) && (SFModBoss_RandF() < 0.3f)) {
+            a->aiIndex = SFModBoss_FighterTarget(SFModBoss_Rand() % 8);
+            a->state = SF360_STATE_CHASE;
+            a->iwork[2] = AI360_FOX;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Corneria
+ *  Granga (easy route): 10 small ships (Hard: stronger ships) come with the boss and attack Fox and the
+ *  team; the boss fires 3x (Hard 5x) as many rockets.
+ *  Attack Carrier (hard route): all three hatches open at the same time; the enemies from the hatches fire at
+ *  Fox (Hard: twice as often, and they try to ram him).
+ * ------------------------------------------------------------------------------------------------ */
+
+static bool sGrangaFightersSent;
+static s32 sGrangaActiveFrames;
+
+int32_t SFModBoss_GrangaMissiles(void) {
+    if (!SFModBoss_On()) {
+        return 1;
+    }
+    return (s32) SFModBoss_Pick(1.0f, 3.0f, 5.0f);
+}
+
+static void SFModBoss_CorneriaUpdate(void) {
+    Boss* boss = &gBosses[0];
+    s32 i;
+
+    if ((boss->obj.status != OBJ_ACTIVE) || (gLevelMode != LEVELMODE_ALL_RANGE) ||
+        (boss->obj.id != OBJ_BOSS_CO_GRANGA)) {
+        sGrangaFightersSent = false;
+        sGrangaActiveFrames = 0;
+        return;
+    }
+    if (gPlayer[0].state == PLAYERSTATE_ACTIVE) {
+        sGrangaActiveFrames++;
+    }
+    if (sBossDebug && ((gGameFrameCount % 120) == 0)) {
+        printf("[SFBoss] Granga: missiles %d (team %d), health %d\n", ActorMissileSeek_ModeCheck(2),
+               ActorMissileSeek_ModeCheck(0), boss->health);
+        fflush(stdout);
+    }
+    // (a moment after Fox flies: the team has to be there to be a target)
+    if (!sGrangaFightersSent && (sGrangaActiveFrames > 20)) {
+        s32 kind = SFModGame_Hard() ? SFFIGHTER_STRONG : SFFIGHTER_SMALL;
+
+        sGrangaFightersSent = true;
+        for (i = 0; i < 10; i++) {
+            f32 angle = (i * 36.0f + SFModBoss_RandF() * 20.0f) * M_DTOR;
+
+            SFModBoss_SpawnFighter(kind, boss->obj.pos.x + sinf(angle) * 6500.0f, 1200.0f + SFModBoss_RandF() * 800.0f,
+                                   boss->obj.pos.z + cosf(angle) * 6500.0f, angle / M_DTOR + 180.0f,
+                                   SFModBoss_FighterTarget(i));
+        }
+        SFModBoss_Log("Granga: 10 fighters");
+    }
+}
+
+// Carrier: Corneria_CoCarrier_Update calls this after its state machine (hatches: fwork[9] upper,
+// fwork[10] bottom, fwork[11] left; states 4 = left hatch open, 5 = upper and bottom open)
+void SFModBoss_CarrierUpdate(void* bossPtr, void* hatchPos) {
+    Boss* this = (Boss*) bossPtr;
+    Vec3f* p = (Vec3f*) hatchPos; // [0] left, [1] upper, [2] bottom hatch, relative to the carrier
+
+    if (!SFModBoss_On() || ((this->state != 4) && (this->state != 5))) {
+        return;
+    }
+    // all three hatches open together
+    if (gBosses[1].state == 0) {
+        this->fwork[11] = 120.0f;
+    }
+    if (gBosses[2].state == 0) {
+        this->fwork[9] = 120.0f;
+    }
+    if (gBosses[3].state == 0) {
+        this->fwork[10] = 120.0f;
+    }
+    if (this->state == 5) {
+        // the left hatch sends its fighters also now (in state 4 it does every 20 frames)
+        if ((this->fwork[2] > 60.0f) && (gBosses[1].state == 0) && (this->timer_054 == 0)) {
+            this->timer_054 = 20;
+            Corneria_CoCarrier_ChooseMissileTarget(this, p[0].x, p[0].y, p[0].z, 30.0f, 0, 1);
+        }
+    } else {
+        // the upper and bottom hatches fire their missiles also now (once per opening)
+        if ((this->fwork[0] > 60.0f) && (gBosses[2].state == 0) && (this->swork[1] == 0)) {
+            Corneria_CoCarrier_ChooseMissileTarget(this, p[1].x, p[1].y + 50.0f, p[1].z, 45.0f, 0, 0);
+            AUDIO_PLAY_SFX(NA_SE_EN_BARREL_SHOT, this->sfxSource, 4);
+            Corneria_CoCarrier_ChooseMissileTarget(this, p[1].x, p[1].y - 50.0f, p[1].z, 40.0f, 0, 0);
+            this->swork[1] = 1;
+        }
+        if ((this->fwork[1] > 60.0f) && (gBosses[3].state == 0) && (this->swork[2] == 0)) {
+            Corneria_CoCarrier_ChooseMissileTarget(this, p[2].x, p[2].y + 50.0f, p[2].z, 35.0f, 0, 0);
+            AUDIO_PLAY_SFX(NA_SE_EN_BARREL_SHOT, this->sfxSource, 4);
+            Corneria_CoCarrier_ChooseMissileTarget(this, p[2].x, p[2].y - 50.0f, p[2].z, 30.0f, 0, 0);
+            this->swork[2] = 1;
+        }
+    }
+}
+
+// the carrier's hatch enemies (seeking missiles) fire aimed lasers at Fox; Hard: twice as often, and they go
+// for Fox himself (ram him)
+static void SFModBoss_CarrierEnemies(void) {
+    s32 i;
+
+    if ((gBosses[0].obj.status != OBJ_ACTIVE) || (gBosses[0].obj.id != OBJ_BOSS_CO_CARRIER) ||
+        (gLevelMode != LEVELMODE_ON_RAILS) || (gPlayer[0].state != PLAYERSTATE_ACTIVE)) {
+        return;
+    }
+    if (sBossDebug && ((gGameFrameCount % 30) == 0)) {
+        printf("[SFBoss] carrier state %d hatches %.0f %.0f %.0f (parts %d %d %d), missiles %d (team %d)\n",
+               gBosses[0].state, gBosses[0].fwork[0], gBosses[0].fwork[1], gBosses[0].fwork[2], gBosses[1].state,
+               gBosses[2].state, gBosses[3].state, ActorMissileSeek_ModeCheck(2), ActorMissileSeek_ModeCheck(0));
+        fflush(stdout);
+    }
+    for (i = 0; i < SFFIGHTER_SLOTS; i++) {
+        Actor* a = &gActors[i];
+        s32 period = SFModGame_Hard() ? 20 : 40;
+        f32 dz;
+
+        if ((a->obj.status != OBJ_ACTIVE) ||
+            ((a->obj.id != OBJ_ACTOR_MISSILE_SEEK_TEAM) && (a->obj.id != OBJ_ACTOR_MISSILE_SEEK_PLAYER))) {
+            continue;
+        }
+        if (SFModGame_Hard() && (a->iwork[2] != 0) && (a->iwork[1] != 10000)) {
+            a->iwork[1] = 10000; // after Fox
+        }
+        dz = a->obj.pos.z - gPlayer[0].trueZpos;
+        if ((((gGameFrameCount + i * 7) % period) == 0) && (dz < -700.0f) && (dz > -6000.0f)) {
+            Effect_EnemyLaser(OBJ_EFFECT_ENEMY_LASER_1, a->obj.pos.x, a->obj.pos.y, a->obj.pos.z, gEnemyShotSpeed);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Meteo: Meteo Crusher
+ *  1st phase: the counter attack (the shield charges up from Fox's hits) charges 2x (Hard 4x) as fast and
+ *             always aims at Fox
+ *  2nd phase: the cooldown between the big laser attacks is 50% (Hard 80%) shorter, and the boss pulls Fox
+ *             in, the closer he is the stronger (new)
+ *  3rd phase: the double drill laser lasts 50% (Hard 100%) longer, rockets come 50% (Hard 80%) sooner
+ * ------------------------------------------------------------------------------------------------ */
+
+#define SF_AIMED_MARK 12345.0f
+
+int32_t SFModBoss_MeteoCounterCharge(int32_t base) {
+    return SFModBoss_On() ? base * (s32) SFModBoss_Pick(1.0f, 2.0f, 4.0f) : base;
+}
+
+// aim the counter attack's shots (Effect370, just spawned) at Fox
+void SFModBoss_MeteoCounterFired(void) {
+    s32 i;
+
+    if (!SFModBoss_On()) {
+        return;
+    }
+    for (i = 0; i < ARRAY_COUNT(gEffects); i++) {
+        Effect* e = &gEffects[i];
+        f32 dx;
+        f32 dy;
+        f32 dz;
+        f32 len;
+
+        if ((e->obj.status != OBJ_INIT) || (e->obj.id != OBJ_EFFECT_370) || (e->state == 1) ||
+            (e->unk_60.x == SF_AIMED_MARK)) {
+            continue;
+        }
+        dx = gPlayer[0].pos.x - e->obj.pos.x;
+        dy = gPlayer[0].pos.y - e->obj.pos.y;
+        dz = gPlayer[0].trueZpos - e->obj.pos.z;
+        len = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+        if (len < 1.0f) {
+            continue;
+        }
+        e->vel.x = dx / len * 80.0f + gPathVelX;
+        e->vel.y = dy / len * 80.0f + gPathVelY;
+        e->vel.z = dz / len * 80.0f - gPathVelZ;
+        e->unk_60.x = SF_AIMED_MARK;
+    }
+}
+
+bool SFModBoss_MeteoCounterAimed(void* effectPtr) {
+    return ((Effect*) effectPtr)->unk_60.x == SF_AIMED_MARK;
+}
+
+int32_t SFModBoss_MeteoCooldown(int32_t frames) {
+    return SFModBoss_On() ? (s32) (frames * SFModBoss_Pick(1.0f, 0.5f, 0.2f)) : frames;
+}
+
+int32_t SFModBoss_MeteoDrill(int32_t frames) {
+    return SFModBoss_On() ? (s32) (frames * SFModBoss_Pick(1.0f, 1.5f, 2.0f)) : frames;
+}
+
+static s32 sMeteoRocketTimer;
+
+static s32 SFModBoss_TestPhase(void) {
+    static s32 sPhase = -2;
+
+    if (sPhase == -2) {
+        sPhase = (getenv("SFMOD_TEST_PHASE") != NULL) ? atoi(getenv("SFMOD_TEST_PHASE")) : -1;
+    }
+    return sPhase;
+}
+
+static void SFModBoss_MeteoUpdate(void) {
+    Boss* b = &gBosses[0];
+    Player* pl = &gPlayer[0];
+
+    if ((b->obj.status != OBJ_ACTIVE) || (b->obj.id != OBJ_BOSS_ME_CRUSHER) || (pl->state != PLAYERSTATE_ACTIVE)) {
+        return;
+    }
+    if (sBossDebug && ((gGameFrameCount % 30) == 0)) {
+        printf("[SFBoss] Meteo: state %d timer %d parts %d %d %d %d core %d %d %d, shield %d charge %d, pull at %.0f\n",
+               b->state, b->timer_050, b->swork[2], b->swork[3], b->swork[4], b->swork[5], b->swork[6], b->swork[7],
+               b->swork[8], gBosses[1].state, gBosses[1].swork[0],
+               sqrtf(SQ(b->obj.pos.x - pl->pos.x) + SQ(b->obj.pos.y - pl->pos.y) + SQ(b->obj.pos.z - pl->trueZpos)));
+        fflush(stdout);
+    }
+    // tests: skip to a phase
+    if ((SFModBoss_TestPhase() >= 2) && (b->state == 3) && (gBossFrameCount > 600)) {
+        b->swork[2] = b->swork[3] = b->swork[4] = b->swork[5] = 0;
+    }
+    if ((SFModBoss_TestPhase() >= 3) && (b->state == 7)) {
+        b->swork[6] = 0;
+    }
+    // 2nd phase: pulled towards the boss, the closer the stronger
+    if ((b->state >= 5) && (b->state <= 7)) {
+        f32 dx = b->obj.pos.x - pl->pos.x;
+        f32 dy = b->obj.pos.y - pl->pos.y;
+        f32 dz = b->obj.pos.z - pl->trueZpos;
+        f32 d = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+        f32 dxy = sqrtf(SQ(dx) + SQ(dy));
+        f32 strength = SFModBoss_Pick(0.0f, 5.0f, 7.0f) * CLAMP(1.0f - d / 6000.0f, 0.0f, 1.0f);
+
+        if (dxy > 30.0f) {
+            pl->pos.x += dx / dxy * strength;
+            pl->pos.y += dy / dxy * strength;
+        }
+    }
+    // 3rd phase: more rockets (the boss itself fires one pair per drill laser)
+    if ((b->state == 9) || (b->state == 10)) {
+        s32 interval = (s32) SFModBoss_Pick(1000000.0f, 200.0f, 50.0f);
+
+        if (++sMeteoRocketTimer >= interval) {
+            sMeteoRocketTimer = 0;
+            b->swork[18] = 2;
+        }
+    } else {
+        sMeteoRocketTimer = 100;
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Sector X: Spyborg
+ *  1st phase: the blue star attack from the eyes lasts 3x as long and spreads 50% (Hard 100%) more; the other
+ *             attacks (punches) are 50% (Hard 100%) faster; the fists are aimed at Fox when they're fired and
+ *             home in on him a little in flight (Hard: fists 50% faster)
+ *  2nd phase: 50% (Hard 80%) less time before an attack, no taunting between the attacks
+ * ------------------------------------------------------------------------------------------------ */
+
+// a faster animation: extra frames (kind 1: punches +50/+100%, kind 2: wait before the throw -50/-80%), but never
+// over the frame where something happens (keyFrame)
+void SFModBoss_SpyborgFaster(void* bossPtr, int32_t kind, int32_t keyFrame) {
+    Boss* b = (Boss*) bossPtr;
+    s32 extra;
+
+    if (!SFModBoss_On()) {
+        return;
+    }
+    if (kind == 1) {
+        extra = SFModGame_Hard() ? 1 : (gGameFrameCount & 1);
+    } else {
+        extra = SFModGame_Hard() ? 4 : 1;
+    }
+    if ((b->animFrame < keyFrame) && (b->animFrame + extra > keyFrame)) {
+        extra = keyFrame - b->animFrame;
+    }
+    b->animFrame += extra;
+}
+
+// fists (state 5): fired straight at Fox (they line up with him right away), then homing a little
+float SFModBoss_SpyborgFistTurn(void* bossPtr, float step, bool left) {
+    Boss* b = (Boss*) bossPtr;
+    s32 launchTimer = left ? 70 : 100; // when the fist leaves (timer_050 counts down from 100)
+
+    if (SFModBoss_On() && (b->timer_050 <= launchTimer) && (b->timer_050 > launchTimer - 14)) {
+        return MIN(step, 80.0f);
+    }
+    return MIN(step, 5.0f);
+}
+
+float SFModBoss_SpyborgFistSpeed(void) {
+    return SFModBoss_On() ? SFModBoss_Pick(1.0f, 1.0f, 1.5f) : 1.0f;
+}
+
+int32_t SFModBoss_SpyborgEyeEnd(int32_t end) {
+    // the eyes fire from frame 41 on: 10 frames in the original, 30 now
+    return SFModBoss_On() ? 70 : end;
+}
+
+void SFModBoss_SpyborgEyeSpread(void) {
+    s32 i;
+    f32 spread;
+
+    if (!SFModBoss_On()) {
+        return;
+    }
+    spread = SFModBoss_Pick(0.0f, 5.0f, 10.0f);
+    for (i = 0; i < ARRAY_COUNT(gEffects); i++) {
+        Effect* e = &gEffects[i];
+
+        if ((e->obj.status == OBJ_INIT) && (e->obj.id == OBJ_EFFECT_377) && (e->unk_60.x != SF_AIMED_MARK)) {
+            e->unk_60.x = SF_AIMED_MARK;
+            SFModGame_TurnShot(e, SFModBoss_RandCentered(2.0f * spread), SFModBoss_RandCentered(1.5f * spread));
+        }
+    }
+}
+
+bool SFModBoss_SpyborgNoTaunt(void) {
+    return SFModBoss_On();
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Stationary cannons (Sector Y): they turn to Fox and fire at him when he's in range; they can be shot down
+ * ------------------------------------------------------------------------------------------------ */
+
+bool SFModBoss_UpdateTurret(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    Player* pl = &gPlayer[0];
+    RadarMark* mark;
+    f32 dx;
+    f32 dy;
+    f32 dz;
+    f32 dist;
+
+    if (SFModBoss_FighterKind(a) != SFFIGHTER_TURRET) {
+        return false;
+    }
+    a->vel.x = a->vel.y = a->vel.z = 0.0f;
+    dx = pl->pos.x - a->obj.pos.x;
+    dy = pl->pos.y - a->obj.pos.y;
+    dz = pl->trueZpos - a->obj.pos.z;
+    dist = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+    Math_SmoothStepToAngle(&a->obj.rot.y, Math_RadToDeg(Math_Atan2F(dx, dz)), 0.2f, 6.0f, 0.0f);
+    a->obj.rot.x = 0.0f;
+    if (a->timer_0BC == 0) {
+        a->timer_0BC = (s32) SFModBoss_Pick(60.0f, 50.0f, 35.0f) + (SFModBoss_Rand() % 15);
+        if ((pl->state == PLAYERSTATE_ACTIVE) && (dist < 6000.0f) && (dist > 300.0f)) {
+            Effect_EnemyLaser(OBJ_EFFECT_ENEMY_LASER_1, a->obj.pos.x, a->obj.pos.y + 60.0f, a->obj.pos.z,
+                              gEnemyShotSpeed);
+        }
+    }
+    mark = &gRadarMarks[a->index];
+    mark->enabled = true;
+    mark->type = a->aiType;
+    mark->pos = a->obj.pos;
+    mark->yRot = a->obj.rot.y;
+    return true;
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Sector Y: the Shoguns (all-range). First the two smaller ones fight (the "mid-bosses"), then the leader comes
+ * off his ship (the boss).
+ *  mid-bosses: 100% (Hard 200%) faster, fire 100% (Hard 200%) more often, actively chase Fox and the team
+ *  boss: the two mid-bosses come with him and come back 60 s (Hard 30 s) after they're shot down; his ship sets
+ *  out stationary cannons during the fight (Hard: twice as often); he chases Fox and the team; the team tries
+ *  harder against the Shoguns. Hard: on his ship he heals 1% of his health per second and fires twice as often.
+ * ------------------------------------------------------------------------------------------------ */
+
+static s32 sSyRespawn[3];      // frames until a mid-boss comes back (0: not waiting)
+static bool sSyPhaseB;         // the leader is out
+static s32 sSyCannonTimer;
+
+static bool SFModBoss_SyLeaderOnShip(Boss* b) {
+    Scenery360* ship = &gScenery360[0];
+
+    // (he only goes up onto his ship while both mid-bosses are down, SectorY_8019B5CC)
+    return (b->health > 0) && (gBosses[1].health <= 0) && (gBosses[2].health <= 0) && (b->obj.pos.y > 600.0f) &&
+           (fabsf(ship->obj.pos.x - b->obj.pos.x) < 2500.0f) && (fabsf(ship->obj.pos.z - b->obj.pos.z) < 5000.0f);
+}
+
+void SFModBoss_ShogunInit(void* bossPtr) {
+    Boss* b = (Boss*) bossPtr;
+
+    if (!SFModBoss_On() || (b->index == 0)) {
+        return;
+    }
+    b->fwork[45] *= SFModBoss_Pick(1.0f, 2.0f, 3.0f);
+}
+
+int32_t SFModBoss_ShogunFireTimer(void* bossPtr, int32_t frames) {
+    Boss* b = (Boss*) bossPtr;
+
+    if (!SFModBoss_On()) {
+        return frames;
+    }
+    if (b->index != 0) {
+        return MAX(frames / (s32) SFModBoss_Pick(1.0f, 2.0f, 3.0f), 4);
+    }
+    if (SFModGame_Hard() && SFModBoss_SyLeaderOnShip(b)) {
+        return MAX(frames / 2, 4);
+    }
+    return frames;
+}
+
+static void SFModBoss_SyExplode(Boss* b) {
+    s32 i;
+
+    Effect386_Spawn1(b->obj.pos.x, b->obj.pos.y, b->obj.pos.z, b->vel.x, b->vel.y, b->vel.z, 8.0f, 10);
+    Effect_Effect384_Spawn(b->obj.pos.x, b->obj.pos.y, b->obj.pos.z, 8.0f, 5);
+    for (i = 0; i < 8; i++) {
+        func_effect_80079618(b->obj.pos.x + SFModBoss_RandCentered(400.0f), b->obj.pos.y + SFModBoss_RandCentered(400.0f),
+                             b->obj.pos.z + SFModBoss_RandCentered(400.0f), 2.0f);
+    }
+    AUDIO_PLAY_SFX(NA_SE_EN_MS_EXPLOSION_S, b->sfxSource, 4);
+    Object_Kill(&b->obj, b->sfxSource);
+}
+
+// a hit on a Shogun (before the original applies it): the mid-bosses that came back die without the cutscene
+bool SFModBoss_ShogunHit(void* bossPtr) {
+    Boss* b = (Boss*) bossPtr;
+
+    if (!SFModBoss_On() || (b->index == 0) || !sSyPhaseB || (b->health - b->damage > 0)) {
+        return false;
+    }
+    b->health = 0;
+    BonusText_Display(b->obj.pos.x, b->obj.pos.y, b->obj.pos.z, 3);
+    gHitCount += 4;
+    D_ctx_80177850 = 15;
+    SFModBoss_SyExplode(b);
+    sSyRespawn[b->index] = (s32) SFModBoss_Pick(0.0f, 60.0f, 30.0f) * 30;
+    SFModBoss_Log("Sector Y: a mid-boss is down");
+    return true;
+}
+
+static void SFModBoss_SySpawnShogun(s32 i, Boss* leader) {
+    Boss* b = &gBosses[i];
+    f32 side = (i == 1) ? 1.0f : -1.0f;
+
+    Boss_Initialize(b);
+    b->obj.status = OBJ_INIT;
+    b->obj.id = OBJ_BOSS_SY_SHOGUN;
+    b->obj.pos.x = leader->obj.pos.x + side * 2500.0f;
+    b->obj.pos.y = 0.0f;
+    b->obj.pos.z = leader->obj.pos.z + 1500.0f;
+    Object_SetInfo(&b->info, b->obj.id);
+    sSyRespawn[i] = 0;
+}
+
+static void SFModBoss_SectorYUpdate(void) {
+    Boss* leader = &gBosses[0];
+    Player* pl = &gPlayer[0];
+    s32 i;
+
+    if ((gLevelMode != LEVELMODE_ALL_RANGE) || (leader->obj.id != OBJ_BOSS_SY_SHOGUN) ||
+        (leader->obj.status == OBJ_FREE)) {
+        sSyPhaseB = false;
+        return;
+    }
+    if (sBossDebug && ((gGameFrameCount % 60) == 0)) {
+        printf("[SFBoss] Sector Y: phase %d leader health %d y %.0f onShip %d, mid %d/%d %d/%d respawn %d %d\n", sSyPhaseB,
+               leader->health, leader->obj.pos.y, SFModBoss_SyLeaderOnShip(leader), gBosses[1].obj.status,
+               gBosses[1].health, gBosses[2].obj.status, gBosses[2].health, sSyRespawn[1], sSyRespawn[2]);
+        fflush(stdout);
+    }
+    // the Shoguns chase their targets (Fox or the nearest of the team: fwork[18..20]) instead of dashing past
+    for (i = 0; i < 3; i++) {
+        Boss* b = &gBosses[i];
+
+        if ((b->obj.status != OBJ_ACTIVE) || (b->obj.id != OBJ_BOSS_SY_SHOGUN) || (b->health <= 0) ||
+            (b->swork[20] != 3) || (pl->state != PLAYERSTATE_ACTIVE) || ((i == 0) && !sSyPhaseB)) {
+            continue;
+        }
+        Math_SmoothStepToAngle(&b->rot_078.y,
+                               Math_RadToDeg(Math_Atan2F(b->fwork[18] - b->obj.pos.x, b->fwork[20] - b->obj.pos.z)),
+                               0.2f, (i == 0) ? 2.0f : 3.0f, 0.0f);
+        b->fwork[11] = SIN_DEG(b->rot_078.y) * b->fwork[45];
+        b->fwork[13] = COS_DEG(b->rot_078.y) * b->fwork[45];
+    }
+    if (!sSyPhaseB) {
+        // tests: the mid-bosses go down one after the other
+        if ((SFModBoss_TestPhase() >= 2) && (gBossFrameCount > 400) && (pl->state == PLAYERSTATE_ACTIVE)) {
+            for (i = 1; i < 3; i++) {
+                if ((gBosses[i].obj.status == OBJ_ACTIVE) && (gBosses[i].health > 0) && ((gGameFrameCount % 200) == 0)) {
+                    gBosses[i].dmgType = DMG_BEAM;
+                    gBosses[i].damage = 100;
+                    break;
+                }
+            }
+        }
+        if ((leader->swork[34] != 0) && (leader->health > 0) && (pl->state == PLAYERSTATE_ACTIVE)) {
+            // the leader is out: the two mid-bosses come with him
+            sSyPhaseB = true;
+            sSyCannonTimer = 300;
+            for (i = 1; i < 3; i++) {
+                if (gBosses[i].obj.status == OBJ_FREE) {
+                    SFModBoss_SySpawnShogun(i, leader);
+                }
+            }
+            SFModBoss_Log("Sector Y: the leader is out, mid-bosses back");
+        }
+        return;
+    }
+    if (leader->health <= 0) {
+        // the fight is won: the rest goes down with him
+        for (i = 1; i < 3; i++) {
+            if ((gBosses[i].obj.status == OBJ_ACTIVE) && (gBosses[i].obj.id == OBJ_BOSS_SY_SHOGUN)) {
+                SFModBoss_SyExplode(&gBosses[i]);
+            }
+            sSyRespawn[i] = 0;
+        }
+        for (i = AI360_ENEMY; i < SFFIGHTER_SLOTS; i++) {
+            if ((gActors[i].obj.status == OBJ_ACTIVE) && (SFModBoss_FighterKind(&gActors[i]) == SFFIGHTER_TURRET)) {
+                gActors[i].obj.status = OBJ_DYING;
+                gActors[i].timer_0BC = 20;
+            }
+        }
+        return;
+    }
+    if (pl->state != PLAYERSTATE_ACTIVE) {
+        return;
+    }
+    // mid-bosses come back
+    for (i = 1; i < 3; i++) {
+        if ((sSyRespawn[i] > 0) && (--sSyRespawn[i] == 0) && (gBosses[i].obj.status == OBJ_FREE)) {
+            SFModBoss_SySpawnShogun(i, leader);
+            SFModBoss_Log("Sector Y: a mid-boss is back");
+        }
+    }
+    // cannons from the ship
+    if (--sSyCannonTimer <= 0) {
+        Scenery360* ship = &gScenery360[0];
+
+        sSyCannonTimer = (s32) SFModBoss_Pick(0.0f, 600.0f, 300.0f);
+        if (SFModBoss_CountFighters(SFFIGHTER_TURRET) < 8) {
+            SFModBoss_SpawnFighter(SFFIGHTER_TURRET, ship->obj.pos.x + SFModBoss_RandCentered(5000.0f),
+                                   200.0f + SFModBoss_RandF() * 1300.0f,
+                                   ship->obj.pos.z + SFModBoss_RandCentered(10000.0f), 0.0f, -1);
+            SFModBoss_Log("Sector Y: a cannon from the ship");
+        }
+    }
+    // Hard: on his ship he heals 1% of his health per second
+    if (SFModGame_Hard() && SFModBoss_SyLeaderOnShip(leader) && ((gGameFrameCount % 20) == 0) &&
+        (leader->health < 150)) {
+        leader->health++;
+    }
+}
+
+// boss fights where the team tries harder (fires more): Sector Y
+int32_t SFModBoss_TeamAttackGap(void) {
+    return (SFModBoss_On() && (gCurrentLevel == LEVEL_SECTOR_Y)) ? 4 : 9;
+}
+
+bool SFModBoss_TeamAttacksBoss(void) {
+    return SFModBoss_On() && (gCurrentLevel == LEVEL_SECTOR_Y);
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * The team in boss fights with fighters around: it takes them on (and still keeps out of the boss fight)
+ * ------------------------------------------------------------------------------------------------ */
+
+bool SFModBoss_TeamFightsFighters(void* actorPtr) {
+    Actor* t = (Actor*) actorPtr;
+    Actor* best = NULL;
+    f32 bestDist = 7000.0f;
+    s32 i;
+
+    if (!SFModBoss_On() || (gLevelMode != LEVELMODE_ALL_RANGE) || (t->health <= 0)) {
+        return false;
+    }
+    for (i = AI360_ENEMY; i < SFFIGHTER_SLOTS; i++) {
+        Actor* a = &gActors[i];
+        f32 d;
+
+        if ((a->obj.status != OBJ_ACTIVE) || (SFModBoss_FighterKind(a) == SFFIGHTER_NONE)) {
+            continue;
+        }
+        d = sqrtf(SQ(a->obj.pos.x - t->obj.pos.x) + SQ(a->obj.pos.y - t->obj.pos.y) + SQ(a->obj.pos.z - t->obj.pos.z));
+        if (a->aiIndex == t->index) {
+            d *= 0.5f; // the one after it first
+        }
+        if (d < bestDist) {
+            bestDist = d;
+            best = a;
+        }
+    }
+    if (best == NULL) {
+        return false;
+    }
+    // fly at it, a bit ahead of it
+    t->fwork[4] = best->obj.pos.x + best->vel.x * 10.0f;
+    t->fwork[5] = best->obj.pos.y + best->vel.y * 10.0f;
+    t->fwork[6] = best->obj.pos.z + best->vel.z * 10.0f;
+    t->iwork[0] = 0;
+    if ((bestDist < 2500.0f) && (((gGameFrameCount + t->index * 3) % 6) == 0)) {
+        f32 dx = best->obj.pos.x - t->obj.pos.x;
+        f32 dy = best->obj.pos.y - t->obj.pos.y;
+        f32 dz = best->obj.pos.z - t->obj.pos.z;
+        f32 len = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+        f32 fx = sinf(t->rot_0F4.y * M_DTOR);
+        f32 fz = cosf(t->rot_0F4.y * M_DTOR);
+
+        // in front of it (within about 25 degrees to the side)
+        if ((len > 1.0f) && (((dx * fx + dz * fz) / len) > 0.9f)) {
+            dx = dx / len * 100.0f;
+            dy = dy / len * 100.0f;
+            dz = dz / len * 100.0f;
+            Actor_SpawnPlayerLaser(t->aiType, t->obj.pos.x + dx * 1.5f, t->obj.pos.y + dy * 1.5f,
+                                   t->obj.pos.z + dz * 1.5f, dx, dy, dz, t->obj.rot.x, t->obj.rot.y, t->obj.rot.z);
+        }
+    }
+    return true;
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Actors with their own rules
+ * ------------------------------------------------------------------------------------------------ */
+
 void SFModBoss_NewPlaythrough(void) {
     sBossDebug = getenv("SFMOD_DEBUG_BOSS") != NULL;
+    sRng = gSFRun.seed | 1;
+    sGrangaFightersSent = false;
+    sSyPhaseB = false;
+    sSyRespawn[1] = sSyRespawn[2] = 0;
 }
 
 void SFModBoss_OnNewActor(void* actorPtr) {
@@ -25,14 +910,100 @@ bool SFModBoss_ActorIsBossPart(void* actorPtr) {
 }
 
 bool SFModBoss_ActorHasOwnFireRules(void* actorPtr) {
-    (void) actorPtr;
-    return false;
-}
+    Actor* a = (Actor*) actorPtr;
 
-bool SFModBoss_IsToughFighter(void* actorPtr) {
-    (void) actorPtr;
-    return false;
+    switch (a->obj.id) {
+        case OBJ_ACTOR_MISSILE_SEEK_TEAM:
+        case OBJ_ACTOR_MISSILE_SEEK_PLAYER:
+            return true; // bosses' missiles
+        default:
+            return false;
+    }
 }
 
 void SFModBoss_Update(void) {
+    if (!SFModBoss_On()) {
+        return;
+    }
+    if (sBossDebug && ((gGameFrameCount % 120) == 0)) {
+        printf("[SFBoss] frame %d: level %d mode %d path %.0f xPath %.0f load %d, player %d pos %.0f %.0f %.0f, boss0 "
+               "%d id %d state %d health %d\n",
+               gGameFrameCount, gCurrentLevel, gLevelMode, gPathProgress, gPlayer[0].xPath, gObjectLoadIndex,
+               gPlayer[0].state, gPlayer[0].pos.x, gPlayer[0].pos.y, gPlayer[0].trueZpos, gBosses[0].obj.status,
+               gBosses[0].obj.id, gBosses[0].state, gBosses[0].health);
+        fflush(stdout);
+    }
+    switch (gCurrentLevel) {
+        case LEVEL_CORNERIA:
+            SFModBoss_CorneriaUpdate();
+            SFModBoss_CarrierEnemies();
+            break;
+        case LEVEL_METEO:
+            SFModBoss_MeteoUpdate();
+            break;
+        case LEVEL_SECTOR_Y:
+            SFModBoss_SectorYUpdate();
+            break;
+        default:
+            break;
+    }
+    SFModBoss_UpdateFighters();
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Tests only: start an on-rails level right before an object of its object list
+ *   SFMOD_TEST_JUMP_OBJ=<object id>  SFMOD_TEST_JUMP_NTH=<n>  SFMOD_TEST_JUMP_BACK=<distance before it,
+ *   default 1500>  SFMOD_TEST_JUMP_X=<path x>  SFMOD_TEST_DUMP_OBJECTS=1 lists the bosses
+ * ------------------------------------------------------------------------------------------------ */
+
+void SFModBoss_TestCheckpoint(void) {
+    static s32 sDoneLevel = -1;
+    const char* objEnv = getenv("SFMOD_TEST_JUMP_OBJ");
+    const char* nthEnv = getenv("SFMOD_TEST_JUMP_NTH");
+    const char* backEnv = getenv("SFMOD_TEST_JUMP_BACK");
+    ObjectInit* list;
+    s32 want;
+    s32 nth;
+    s32 found = 0;
+    s32 i;
+
+    if ((objEnv == NULL) && (getenv("SFMOD_TEST_DUMP_OBJECTS") == NULL)) {
+        return;
+    }
+    if ((gLevelMode != LEVELMODE_ON_RAILS) || (sDoneLevel == gCurrentLevel) || (gCurrentLevel > LEVEL_VERSUS)) {
+        return;
+    }
+    list = SEGMENTED_TO_VIRTUAL(gLevelObjectInits[gCurrentLevel]);
+    if (list == NULL) {
+        return;
+    }
+    want = (objEnv != NULL) ? atoi(objEnv) : -1;
+    nth = (nthEnv != NULL) ? atoi(nthEnv) : 1;
+    for (i = 0; (i < 10000) && (list[i].id > OBJ_INVALID); i++) {
+        bool match = (list[i].id == want);
+
+        if (getenv("SFMOD_TEST_DUMP_OBJECTS") && (list[i].id >= OBJ_BOSS_START) && (list[i].id < OBJ_ITEM_START)) {
+            printf("[SFBoss] level %d object %d: id %d z %.0f x %d y %d\n", gCurrentLevel, i, list[i].id, list[i].zPos1,
+                   list[i].xPos, list[i].yPos);
+        }
+        if (match && (objEnv != NULL) && (++found == nth)) {
+            f32 back = (backEnv != NULL) ? atof(backEnv) : 1500.0f;
+
+            sDoneLevel = gCurrentLevel;
+            gSavedPathProgress = MAX(list[i].zPos1 - back, 0.0f);
+            // the first object not behind the start (the loader stops at an object behind the path)
+            gSavedObjectLoadIndex = 1;
+            while ((gSavedObjectLoadIndex < i) && (list[gSavedObjectLoadIndex].zPos1 < gSavedPathProgress)) {
+                gSavedObjectLoadIndex++;
+            }
+            if (getenv("SFMOD_TEST_JUMP_X") != NULL) {
+                gPlayer[0].xPath = gPlayer[0].xPathTarget = atof(getenv("SFMOD_TEST_JUMP_X"));
+                gPlayer[0].pos.x = gPlayer[0].xPath;
+            }
+            printf("[SFBoss] test: level %d starts at object %d (id %d), path %.0f\n", gCurrentLevel,
+                   gSavedObjectLoadIndex, list[i].id, gSavedPathProgress);
+            break;
+        }
+    }
+    fflush(stdout);
 }

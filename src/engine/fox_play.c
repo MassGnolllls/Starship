@@ -1,4 +1,5 @@
 #include "port/sfmod/SFModGame.h"
+#include "port/sfmod/SFModBoss.h"
 #include "port/sfmod/SFMod.h"
 #include "port/sfmod/SFModVs.h"
 #include "prevent_bss_reordering.h"
@@ -4720,6 +4721,7 @@ void Player_Setup(Player* playerx) {
         gSavedObjectLoadIndex = CVarGetInteger(buffer, gSavedObjectLoadIndex);
     }
 
+    SFModBoss_TestCheckpoint(); // @mod: tests only (SFMOD_TEST_JUMP_OBJ)
     gMissedZoSearchlight = gSavedZoSearchlightStatus;
     gObjectLoadIndex = gSavedObjectLoadIndex;
     gGroundSurface = gSavedGroundSurface;

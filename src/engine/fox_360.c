@@ -1,4 +1,5 @@
 #include "port/sfmod/SFModGame.h"
+#include "port/sfmod/SFModBoss.h"
 #include "port/sfmod/SFModAI.h"
 #include "global.h"
 #include "assets/ast_katina.h"
@@ -1304,6 +1305,10 @@ void ActorAllRange_Update(ActorAllRange* this) {
         ActorAllRange_UpdateEvents(this);
         return;
     }
+    if (SFModBoss_UpdateTurret(this)) { // @mod: the mod's stationary cannons (difficulty)
+        ActorAllRange_ApplyDamage(this);
+        return;
+    }
     if ((this->iwork[17] != 0) && (this->iwork[16] == STATE360_0) && (this->aiType >= AI360_WOLF)) {
         switch (RAND_INT(3.9f)) {
             case 0:
@@ -2035,8 +2040,10 @@ void ActorAllRange_Update(ActorAllRange* this) {
         s32 sfFire;
         s32 sfMove;
 
-        if (SFModGame_StoryAI(this, (gActors[0].state == STATE360_2) || (gCurrentLevel == LEVEL_TRAINING), &sfFire,
-                              &sfMove)) {
+        if (SFModGame_StoryAI(this,
+                              (gActors[0].state == STATE360_2) || (gCurrentLevel == LEVEL_TRAINING) ||
+                                  SFModBoss_FightOn(),
+                              &sfFire, &sfMove)) {
             this->iwork[0] = sfFire;
             switch (sfMove) {
                 case SFAI_MOVE_LOOP:
@@ -2185,7 +2192,8 @@ void ActorAllRange_Update(ActorAllRange* this) {
         sp90.z = spB4 * sp90.z;
 
         // @mod: allies and Star Wolf that picked up a laser upgrade fire twin lasers
-        if (((gCurrentLevel == LEVEL_VENOM_2) && (this->aiType >= AI360_WOLF)) || SFModGame_ActorHasTwinLaser(this)) {
+        if (((gCurrentLevel == LEVEL_VENOM_2) && (this->aiType >= AI360_WOLF)) || SFModGame_ActorHasTwinLaser(this) ||
+            SFModBoss_FighterHasTwinLaser(this)) {
             Matrix_RotateY(gCalcMatrix, this->obj.rot.y * M_DTOR, MTXF_NEW);
             Matrix_RotateX(gCalcMatrix, this->obj.rot.x * M_DTOR, MTXF_APPLY);
             Matrix_RotateZ(gCalcMatrix, this->obj.rot.z * M_DTOR, MTXF_APPLY);
@@ -2227,6 +2235,7 @@ void ActorAllRange_Update(ActorAllRange* this) {
     if (gCurrentLevel == LEVEL_TRAINING) {
         radarMark->type = 4;
     }
+    radarMark->type = SFModBoss_RadarType(this, radarMark->type); // @mod: tough fighters (difficulty)
 
     radarMark->pos.x = this->obj.pos.x;
     radarMark->pos.y = this->obj.pos.y;
@@ -2258,7 +2267,8 @@ void ActorAllRange_Update(ActorAllRange* this) {
             ((this->aiType >= AI360_WOLF) && (this->aiType < AI360_ENEMY) && (this->timer_0C6 != 0))) {
             s32 var_a3 = 0;
 
-            if (((gCurrentLevel == LEVEL_BOLSE) || (gCurrentLevel == LEVEL_SECTOR_Z)) && (this->timer_0C6 == 0)) {
+            if ((((gCurrentLevel == LEVEL_BOLSE) || (gCurrentLevel == LEVEL_SECTOR_Z)) && (this->timer_0C6 == 0)) ||
+                SFModBoss_IsFighter(this)) { // @mod: the mod's fighters don't crash into each other
                 var_a3 = 3;
             }
 
@@ -2464,7 +2474,8 @@ void ActorAllRange_Draw(ActorAllRange* this) {
                 break;
 
             default:
-                if (gCurrentLevel == LEVEL_FORTUNA) {
+                if (SFModBoss_DrawFighter(this)) { // @mod: the mod's fighters (difficulty)
+                } else if (gCurrentLevel == LEVEL_FORTUNA) {
                     Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, 60.0f, MTXF_APPLY);
                     Matrix_SetGfxMtx(&gMasterDisp);
                     gSPDisplayList(gMasterDisp++, D_FO_6006BE0);

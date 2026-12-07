@@ -1939,6 +1939,33 @@ void SFAI_ActorThink(void* actorPtr, int32_t level, int32_t personality, bool ev
         aim.z = z;
         aim.y += SFAI_Len(&aim) * sinf(st->noisePitch * M_DTOR);
     }
+    {
+        // don't ram the target: about to collide (head-on, or catching up too fast) -> pass by to the side
+        // and above it
+        f32 rx = tvel.x - a->vel.x;
+        f32 ry = tvel.y - a->vel.y;
+        f32 rz = tvel.z - a->vel.z;
+        f32 closing = -(d.x * rx + d.y * ry + d.z * rz) / SFAI_MAXF(dist, 1.0f);
+
+        if ((dist < 1100.0f) && (closing > 1.0f) && ((dist / closing) < 28.0f)) {
+            f32 side = (idx & 1) ? 1.0f : -1.0f;
+            f32 hd = SFAI_MAXF(sqrtf(SQ(d.x) + SQ(d.z)), 1.0f);
+
+            aim.x += (-d.z / hd) * 700.0f * side;
+            aim.z += (d.x / hd) * 700.0f * side;
+            aim.y += 350.0f;
+        }
+        // Corneria: over Granga, not into it
+        if ((gCurrentLevel == LEVEL_CORNERIA) && (gBosses[0].obj.status == OBJ_ACTIVE)) {
+            Boss* b = &gBosses[0];
+            f32 bx = b->obj.pos.x - a->obj.pos.x;
+            f32 bz = b->obj.pos.z - a->obj.pos.z;
+
+            if ((sqrtf(SQ(bx) + SQ(bz)) < 1800.0f) && (a->obj.pos.y < b->obj.pos.y + 1200.0f)) {
+                aim.y = SFAI_MAXF(aim.y, b->obj.pos.y + 1500.0f - a->obj.pos.y);
+            }
+        }
+    }
     a->fwork[4] = a->obj.pos.x + aim.x;
     a->fwork[5] = a->obj.pos.y + aim.y;
     a->fwork[6] = a->obj.pos.z + aim.z;

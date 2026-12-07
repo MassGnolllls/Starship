@@ -441,6 +441,26 @@ void SFModGame_SetShooter(int32_t actorIndex) {
     sShotContext = SFSHOOT_OWN;
 }
 
+// turn a shot's own velocity (the path velocity is added on top of it) by yaw (around the vertical) and pitch
+void SFModGame_TurnShot(void* effectPtr, float yaw, float pitch) {
+    Effect* d = (Effect*) effectPtr;
+    f32 vx = d->vel.x - gPathVelX;
+    f32 vy = d->vel.y - gPathVelY;
+    f32 vz = d->vel.z + gPathVelZ;
+    f32 c = cosf(yaw * M_DTOR);
+    f32 s = sinf(yaw * M_DTOR);
+    f32 len = sqrtf(SQ(vx) + SQ(vy) + SQ(vz));
+    f32 nx = vx * c + vz * s;
+    f32 nz = -vx * s + vz * c;
+
+    vy += len * sinf(pitch * M_DTOR);
+    d->vel.x = nx + gPathVelX;
+    d->vel.y = vy + gPathVelY;
+    d->vel.z = nz - gPathVelZ;
+    d->obj.rot.y += yaw;
+    d->obj.rot.x -= pitch;
+}
+
 // Hard: a second bullet next to this one, turned yawOffset degrees around its own way up
 void SFModGame_DoubleShot(void* effectPtr, float yawOffset) {
     Effect* e = (Effect*) effectPtr;
@@ -449,34 +469,10 @@ void SFModGame_DoubleShot(void* effectPtr, float yawOffset) {
     for (i = ARRAY_COUNT(gEffects) - 1; i >= 0; i--) {
         if (gEffects[i].obj.status == OBJ_FREE) {
             Effect* d = &gEffects[i];
-            f32 vx;
-            f32 vy;
-            f32 vz;
-            f32 c = cosf(yawOffset * M_DTOR);
-            f32 s = sinf(yawOffset * M_DTOR);
-            f32 pitch = (SFModGame_RandF() - 0.5f) * 3.0f;
-            f32 len;
 
             memcpy(d, e, sizeof(Effect));
             d->index = i;
-            // turn the shot's own velocity (the path velocity is added on top of it)
-            vx = d->vel.x - gPathVelX;
-            vy = d->vel.y - gPathVelY;
-            vz = d->vel.z + gPathVelZ;
-            len = sqrtf(SQ(vx) + SQ(vy) + SQ(vz));
-            {
-                f32 nx = vx * c + vz * s;
-                f32 nz = -vx * s + vz * c;
-
-                vx = nx;
-                vz = nz;
-            }
-            vy += len * sinf(pitch * M_DTOR);
-            d->vel.x = vx + gPathVelX;
-            d->vel.y = vy + gPathVelY;
-            d->vel.z = vz - gPathVelZ;
-            d->obj.rot.y += yawOffset;
-            d->obj.rot.x -= pitch;
+            SFModGame_TurnShot(d, yawOffset, (SFModGame_RandF() - 0.5f) * 3.0f);
             sFireStats[3]++;
             break;
         }
@@ -1034,9 +1030,15 @@ void SFModGame_TeamBossHold(void* actorPtr) {
     Player* pl = &gPlayer[0];
     f32 side;
 
-    if (!SFMod_TeamStaysBack() || gVersusMode || ((a->state != 0) && (a->state != 1)) ||
-        (pl->state == PLAYERSTATE_LEVEL_COMPLETE)) {
+    if (gVersusMode || ((a->state != 0) && (a->state != 1)) || (pl->state == PLAYERSTATE_LEVEL_COMPLETE)) {
         return; // 2: flies along at the end, 3: retreats, 7: Slippy's scene on Titania
+    }
+    // Medium/Hard: fighters of the mod around (Corneria's Granga fight) - the team takes them on
+    if (SFModBoss_TeamFightsFighters(a)) {
+        return;
+    }
+    if (!SFMod_TeamStaysBack() || SFModBoss_TeamAttacksBoss()) {
+        return;
     }
     switch (gCurrentLevel) {
         case LEVEL_FORTUNA:
@@ -1336,7 +1338,9 @@ bool SFModGame_StoryAI(void* actorPtr, bool fighting, int32_t* fire, int32_t* mo
     if (a->aiIndex == AI360_FOX) {
         // chasing Fox
     } else if ((a->aiIndex <= 0) || (a->aiIndex >= SFGAME_ACTORS) || (a->aiIndex == AI360_GREAT_FOX) ||
-               (gActors[a->aiIndex].obj.status != OBJ_ACTIVE) || (gActors[a->aiIndex].obj.id != OBJ_ACTOR_ALLRANGE) ||
+               (gActors[a->aiIndex].obj.status != OBJ_ACTIVE) ||
+               ((gActors[a->aiIndex].obj.id != OBJ_ACTOR_ALLRANGE) &&
+                (gActors[a->aiIndex].obj.id != OBJ_ACTOR_TEAM_BOSS)) ||
                (gActors[a->aiIndex].aiType == AI360_MISSILE)) {
         return false; // Sector Z missiles and other special targets keep the original behavior
     }
