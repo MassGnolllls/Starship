@@ -98,6 +98,10 @@ void SFModBoss_GorasSpin(void* boss);
 void SFModBoss_Ve1StatueInit(void* statue);
 void SFModBoss_Ve1PillarInit(void* pillar);
 
+// all-range missions: Fortuna, Bolse (Hard: each enemy the level sends out gets a twin), Katina
+void SFModBoss_TwinEnemy(void* enemy, int32_t cap);
+int32_t SFModBoss_KatinaHatchEnemies(void);
+
 // Andross (the head is OBJ_BOSS_AND_ANDROSS, the brain OBJ_BOSS_AND_BRAIN; the escape follows the brain)
 bool SFModBoss_AndrossNextAttack(void* head);
 void SFModBoss_AndrossTick(void* head, int32_t initialState);

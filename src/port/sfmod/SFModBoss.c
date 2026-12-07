@@ -100,10 +100,13 @@ static s32 SFModBoss_CountFighters(s32 kind) {
 }
 
 // A fighter of the mod: chases target (AI360_FOX or an actor, -1: flies around) from (x, y, z), heading yRot
+static s32 SFModBoss_FighterFirstSlot(void);
+static void SFModBoss_GuardFighter(Actor* a);
+
 static Actor* SFModBoss_SpawnFighter(s32 kind, f32 x, f32 y, f32 z, f32 yRot, s32 target) {
     s32 i;
 
-    for (i = AI360_ENEMY; i < SFFIGHTER_SLOTS; i++) {
+    for (i = SFModBoss_FighterFirstSlot(); i < SFFIGHTER_SLOTS; i++) {
         Actor* a = &gActors[i];
 
         if (a->obj.status != OBJ_FREE) {
@@ -263,6 +266,10 @@ static void SFModBoss_UpdateFighters(void) {
                    SFModBoss_FighterKind(a), a->state, a->aiIndex, a->health, a->obj.pos.x, a->obj.pos.y, a->obj.pos.z,
                    sqrtf(SQ(a->obj.pos.x - gPlayer[0].pos.x) + SQ(a->obj.pos.z - gPlayer[0].trueZpos)));
             fflush(stdout);
+        }
+        if (a->iwork[21] != 0) {
+            SFModBoss_GuardFighter(a); // it guards something
+            continue;
         }
         t = a->aiIndex;
         if ((t > 0) && (t < SFFIGHTER_SLOTS) &&
@@ -1692,6 +1699,382 @@ static void SFModBoss_Venom2Update(void) {
 }
 
 /* ------------------------------------------------------------------------------------------------
+ * All-range missions (the regular enemies fly with AI level 7 there, see SFModGame_AILevel)
+ *  Fortuna, Bolse: the regular enemies have twice the health; Hard twice as many of them (each one the level
+ *  sends out gets a twin, in slots the level doesn't use)
+ *  Katina: Hard the mothership sends out two enemies from each open hatch
+ *  Sector Z: every missile comes from a random side (turned around the Great Fox). Hard: a tough fighter (Star
+ *  Wolf's stats, black on the radar) comes with every missile; it stays around the missile and goes for whoever
+ *  hits it (or comes close to it)
+ *  Bolse: Hard every 2 minutes a tough fighter comes and guards the base the same way (Star Wolf always comes,
+ *  SFModGame_StarWolfAlways)
+ * ------------------------------------------------------------------------------------------------ */
+
+#define SF_TWIN_MARK 0x7477u     // iwork[22] of an enemy's twin
+#define SF_SIDE_DONE 0x5A31u     // iwork[22] of a Sector Z missile (and its escorts) sent from its side
+#define SF_GUARD_CENTER 1000u    // iwork[21] of a fighter guarding Bolse's base (a missile: its slot + 1)
+#define SF_SZ_MISSILE_FIRST 10   // Sector Z's missiles: actors 10-12, the first one's escorts 13-16
+#define SF_SZ_MISSILES 3
+
+static const s8 sFoTwinSlots[] = { 30, 31, 32, 33, 34, 35, 36, 37, 38, 39 }; // (10-19 the level's, 20-27 radars)
+static const s8 sBoTwinSlots[] = { 25, 26, 27, 28, 29, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59 }; // (30-47 base)
+
+static s16 sSzMissileHealth[SF_SZ_MISSILES]; // the missiles' health a frame ago (who hit them)
+static f32 sSzMissileAngle[SF_SZ_MISSILES];  // how far each was turned around the Great Fox
+static s32 sSzMissileTime[SF_SZ_MISSILES];   // its flight time a frame ago (iwork[9])
+static s32 sBoGuardTimer;
+static s32 sBoPrevState = -1;
+
+// the first actor slot the mod's fighters may take (the levels' own enemies and objects have fixed slots)
+static s32 SFModBoss_FighterFirstSlot(void) {
+    switch (gCurrentLevel) {
+        case LEVEL_SECTOR_Z:
+            return 33; // the missiles 10-12, their escorts and the enemies 13-32
+        case LEVEL_BOLSE:
+            return 48; // the enemies 10-29, the base's cannons and reactors 30-47
+        default:
+            return AI360_ENEMY;
+    }
+}
+
+void SFModBoss_TwinEnemy(void* actorPtr, int32_t cap) {
+    Actor* src = (Actor*) actorPtr;
+    const s8* slots;
+    s32 n;
+    s32 alive = 0;
+    Actor* twin = NULL;
+    s32 k;
+    s32 times;
+
+    if (!SFModBoss_On() || !SFModGame_Hard()) {
+        return;
+    }
+    // (up to two at a time: twins shot down come back as fast as the level's own enemies)
+    for (times = 0; times < 2; times++) {
+        alive = 0;
+        twin = NULL;
+        switch (gCurrentLevel) {
+            case LEVEL_FORTUNA:
+                slots = sFoTwinSlots;
+                n = ARRAY_COUNT(sFoTwinSlots);
+                break;
+            case LEVEL_BOLSE:
+                slots = sBoTwinSlots;
+                n = ARRAY_COUNT(sBoTwinSlots);
+                break;
+            default:
+                return;
+        }
+        for (k = 0; k < n; k++) {
+            Actor* a = &gActors[slots[k]];
+
+            if (a->obj.status == OBJ_FREE) {
+                if (twin == NULL) {
+                    twin = a;
+                }
+            } else if ((a->obj.id == OBJ_ACTOR_ALLRANGE) && (a->iwork[22] == SF_TWIN_MARK)) {
+                alive++;
+            }
+        }
+        if ((twin == NULL) || (alive >= cap)) {
+            return;
+        }
+        // the same enemy, a bit beside it and heading a bit apart
+        *twin = *src;
+        twin->aiType = (s16) (twin - gActors); // (an all-range enemy's aiType is its slot)
+        twin->iwork[22] = SF_TWIN_MARK;
+        twin->obj.pos.x += SFModBoss_RandCentered(600.0f);
+        twin->obj.pos.z += SFModBoss_RandCentered(600.0f);
+        twin->rot_0F4.y = fmodf(twin->rot_0F4.y + 360.0f + SFModBoss_RandCentered(40.0f), 360.0f);
+        AUDIO_PLAY_SFX((gCurrentLevel == LEVEL_BOLSE) ? NA_SE_ARWING_ENGINE_FG : NA_SE_EN_ENGINE_01, twin->sfxSource,
+                       4);
+    }
+}
+
+int32_t SFModBoss_KatinaHatchEnemies(void) {
+    return (SFModBoss_On() && SFModGame_Hard()) ? 2 : 1;
+}
+
+// is Fox (0) or the actor in the slot still in the fight?
+static bool SFModBoss_TargetFlies(s32 t) {
+    if (t == AI360_FOX) {
+        return (gPlayer[0].state == PLAYERSTATE_ACTIVE) || (gPlayer[0].state == PLAYERSTATE_U_TURN);
+    }
+    return (t > 0) && (t < SFFIGHTER_SLOTS) && (gActors[t].obj.status == OBJ_ACTIVE) &&
+           (gActors[t].obj.id == OBJ_ACTOR_ALLRANGE) && (gActors[t].health > 0);
+}
+
+// the closest of Fox and the team (Katt too) within range of p, -1: none
+static s32 SFModBoss_IntruderNear(Vec3f* p, f32 range) {
+    static const s8 sWho[] = { AI360_FOX, AI360_FALCO, AI360_SLIPPY, AI360_PEPPY, AI360_KATT };
+    f32 best = SQ(range);
+    s32 who = -1;
+    s32 k;
+
+    for (k = 0; k < ARRAY_COUNT(sWho); k++) {
+        s32 t = sWho[k];
+        Vec3f* q = (t == AI360_FOX) ? &gPlayer[0].pos : &gActors[t].obj.pos;
+        f32 d;
+
+        if (!SFModBoss_TargetFlies(t) || ((t != AI360_FOX) && (gActors[t].aiType != t))) {
+            continue;
+        }
+        d = SQ(q->x - p->x) + SQ(q->y - p->y) + SQ(q->z - p->z);
+        if (d < best) {
+            best = d;
+            who = t;
+        }
+    }
+    return who;
+}
+
+// a tough fighter guarding a Sector Z missile or Bolse's base: circles it, goes for whoever hits it or comes
+// close, and doesn't follow anybody far from it
+static void SFModBoss_GuardFighter(Actor* a) {
+    u32 g = (u32) a->iwork[21];
+    s32 attacker = -1;
+    Vec3f p;
+
+    if (g == SF_GUARD_CENTER) {
+        p.x = gBosses[0].obj.pos.x;
+        p.y = gBosses[0].obj.pos.y + 800.0f;
+        p.z = gBosses[0].obj.pos.z;
+    } else {
+        s32 slot = (s32) g - 1;
+        Actor* m = &gActors[CLAMP(slot, 0, SFFIGHTER_SLOTS - 1)];
+
+        if ((slot < SF_SZ_MISSILE_FIRST) || (slot >= SF_SZ_MISSILE_FIRST + SF_SZ_MISSILES) ||
+            (m->obj.status != OBJ_ACTIVE) || (m->obj.id != OBJ_ACTOR_ALLRANGE) || (m->aiType != AI360_MISSILE)) {
+            // its missile is gone: from now on a tough fighter like any other
+            a->iwork[21] = 0;
+            a->aiIndex = SFModBoss_FighterTarget(SFModBoss_Rand() % 8);
+            a->state = SF360_STATE_CHASE;
+            a->iwork[2] = AI360_FOX;
+            return;
+        }
+        p = m->obj.pos;
+        // hit since the last frame: by whom (dmgSource is the shooter's slot + 1)
+        if ((m->health < sSzMissileHealth[slot - SF_SZ_MISSILE_FIRST]) && (m->dmgSource >= 1) &&
+            (m->dmgSource <= AI360_BILL + 1)) {
+            attacker = m->dmgSource - 1;
+        }
+        sSzMissileHealth[slot - SF_SZ_MISSILE_FIRST] = m->health;
+    }
+    if ((attacker < 0) && (a->iwork[20] == 0)) {
+        attacker = SFModBoss_IntruderNear(&p, 3500.0f);
+    }
+    if ((attacker >= 0) && SFModBoss_TargetFlies(attacker)) {
+        a->aiIndex = attacker;
+        a->state = SF360_STATE_CHASE;
+        a->iwork[2] = AI360_FOX;
+        a->iwork[20] = 150; // at it for 5 s at least
+    }
+    if (a->iwork[20] > 0) {
+        a->iwork[20]--;
+    }
+    if (a->state == SF360_STATE_CHASE) {
+        s32 t = a->aiIndex;
+
+        if (SFModBoss_TargetFlies(t)) {
+            Vec3f* q = (t == AI360_FOX) ? &gPlayer[0].pos : &gActors[t].obj.pos;
+
+            if ((a->iwork[20] > 0) || ((SQ(q->x - p.x) + SQ(q->z - p.z)) < SQ(6000.0f))) {
+                return;
+            }
+        }
+    }
+    // back to it, circling it (the roaming code keeps a destination while timer_0BC runs)
+    {
+        f32 angle = (((gGameFrameCount / 2) + (a - gActors) * 90) % 360) * M_DTOR;
+
+        if (sBossDebug && ((gGameFrameCount % 60) == 0)) {
+            printf("[SFBoss] guard %d at %.0f %.0f %.0f guards %.0f %.0f %.0f (dist %.0f)\n", (s32) (a - gActors),
+                   a->obj.pos.x, a->obj.pos.y, a->obj.pos.z, p.x, p.y, p.z,
+                   sqrtf(SQ(a->obj.pos.x - p.x) + SQ(a->obj.pos.z - p.z)));
+            fflush(stdout);
+        }
+
+        a->state = SF360_STATE_ROAM;
+        a->aiIndex = -1;
+        a->iwork[20] = 0;
+        a->fwork[1] = 50.0f; // speed and turning (the roaming code sets them only with a destination of its own)
+        a->fwork[3] = 2.0f;
+        a->fwork[4] = p.x + sinf(angle) * 1800.0f;
+        a->fwork[5] = p.y + 300.0f;
+        a->fwork[6] = p.z + cosf(angle) * 1800.0f;
+        a->timer_0BC = 30;
+    }
+}
+
+// turn a position around the center c (yaw: cos, sin)
+static void SFModBoss_TurnAround(Vec3f* pos, Vec3f* c, f32 cs, f32 sn) {
+    f32 x = pos->x - c->x;
+    f32 z = pos->z - c->z;
+
+    pos->x = c->x + x * cs + z * sn;
+    pos->z = c->z - x * sn + z * cs;
+}
+
+static void SFModBoss_SectorZUpdate(void) {
+    Vec3f* gf = &gBosses[0].obj.pos; // the Great Fox (the missiles' target)
+    s32 i;
+    s32 k;
+
+    for (i = SF_SZ_MISSILE_FIRST; i < SF_SZ_MISSILE_FIRST + SF_SZ_MISSILES; i++) {
+        Actor* m = &gActors[i];
+        Vec3f before;
+        f32 angle;
+        f32 cs;
+        f32 sn;
+
+        if ((m->obj.status == OBJ_FREE) || (m->obj.id != OBJ_ACTOR_ALLRANGE) || (m->aiType != AI360_MISSILE)) {
+            continue;
+        }
+        if (m->iwork[22] == SF_SIDE_DONE) {
+            s32 k2 = i - SF_SZ_MISSILE_FIRST;
+
+            if ((SFModBoss_TestPhase() == 2) && (m->iwork[9] > 300) && (m->dmgType == DMG_NONE)) {
+                // tests only: Fox shoots the missile down after 10 s
+                m->dmgType = DMG_BEAM;
+                m->damage = 1000;
+                m->dmgSource = AI360_FOX + 1;
+            }
+
+            if ((s32) m->iwork[9] < sSzMissileTime[k2]) {
+                // the first wave's scene is over: the level puts its missile back (x 0, z 35000), turned again
+                angle = sSzMissileAngle[k2];
+                m->obj.pos.x = 0.0f;
+                SFModBoss_TurnAround(&m->obj.pos, gf, cosf(angle * M_DTOR), sinf(angle * M_DTOR));
+                if (sBossDebug) {
+                    printf("[SFBoss] frame %d: Sector Z: missile %d back at %.0f %.0f %.0f\n", gGameFrameCount, i,
+                           m->obj.pos.x, m->obj.pos.y, m->obj.pos.z);
+                    fflush(stdout);
+                }
+            }
+            sSzMissileTime[k2] = (s32) m->iwork[9];
+            continue;
+        }
+        // a new missile: from a random side, the same distance away
+        m->iwork[22] = SF_SIDE_DONE;
+        sSzMissileHealth[i - SF_SZ_MISSILE_FIRST] = m->health;
+        sSzMissileTime[i - SF_SZ_MISSILE_FIRST] = (s32) m->iwork[9];
+        before = m->obj.pos;
+        angle = SFModBoss_RandF() * 360.0f;
+        sSzMissileAngle[i - SF_SZ_MISSILE_FIRST] = angle;
+        cs = cosf(angle * M_DTOR);
+        sn = sinf(angle * M_DTOR);
+        SFModBoss_TurnAround(&m->obj.pos, gf, cs, sn);
+        m->rot_0F4.y = m->obj.rot.y = fmodf(m->rot_0F4.y + angle, 360.0f);
+        // the first wave's escorts fly with it (and its scene's camera looks at it)
+        for (k = SF_SZ_MISSILE_FIRST + 3; k < SF_SZ_MISSILE_FIRST + 7; k++) {
+            Actor* e = &gActors[k];
+
+            if ((e->obj.status != OBJ_FREE) && (e->obj.id == OBJ_ACTOR_ALLRANGE) && (e->iwork[22] != SF_SIDE_DONE) &&
+                (e->state == 5) && ((SQ(e->obj.pos.x - before.x) + SQ(e->obj.pos.z - before.z)) < SQ(1500.0f))) {
+                e->iwork[22] = SF_SIDE_DONE;
+                SFModBoss_TurnAround(&e->obj.pos, gf, cs, sn);
+                e->rot_0F4.y = e->obj.rot.y = fmodf(e->rot_0F4.y + angle, 360.0f);
+            }
+        }
+        if ((i == SF_SZ_MISSILE_FIRST) && (gActors[0].state == 10)) {
+            SFModBoss_TurnAround(&gPlayer[0].cam.eye, gf, cs, sn);
+            gPlayer[0].cam.at = m->obj.pos;
+        }
+        if (sBossDebug) {
+            printf("[SFBoss] frame %d: Sector Z: missile %d from %.0f %.0f %.0f (turned %.0f), heading %.0f\n",
+                   gGameFrameCount, i, m->obj.pos.x, m->obj.pos.y, m->obj.pos.z, angle, m->rot_0F4.y);
+            fflush(stdout);
+        }
+        if (SFModGame_Hard()) {
+            // Hard: a tough fighter with it
+            f32 h = m->rot_0F4.y * M_DTOR;
+            Actor* f = SFModBoss_SpawnFighter(SFFIGHTER_TOUGH, m->obj.pos.x + cosf(h) * 800.0f, m->obj.pos.y + 300.0f,
+                                              m->obj.pos.z - sinf(h) * 800.0f, m->rot_0F4.y, -1);
+
+            if (f != NULL) {
+                f->iwork[21] = (u32) (i + 1);
+                f->state = SF360_STATE_ROAM;
+                f->aiIndex = -1;
+                SFModBoss_Log("Sector Z: a tough fighter guards the missile");
+            }
+        }
+    }
+}
+
+static void SFModBoss_BolseUpdate(void) {
+    s32 state = gActors[0].state; // the event handler's
+    Player* pl = &gPlayer[0];
+    s32 i;
+
+    if (state != sBoPrevState) {
+        // the base falls (6) / its shield (10): the level's enemies go (10-29), the mod's with them
+        if ((state == 6) || (state == 10)) {
+            for (i = 30; i < ARRAY_COUNT(gActors); i++) {
+                Actor* a = &gActors[i];
+                bool twin = (a->obj.id == OBJ_ACTOR_ALLRANGE) && (a->iwork[22] == SF_TWIN_MARK);
+
+                if (a->obj.status != OBJ_ACTIVE) {
+                    continue;
+                }
+                if ((state == 6) && (twin || SFModBoss_IsFighter(a))) {
+                    a->obj.status = OBJ_DYING;
+                    a->timer_0BC = 30;
+                } else if ((state == 10) && twin) {
+                    Object_Kill(&a->obj, a->sfxSource);
+                }
+            }
+        }
+        sBoPrevState = state;
+    }
+    if (!SFModGame_Hard() || (state != 2) ||
+        ((pl->state != PLAYERSTATE_ACTIVE) && (pl->state != PLAYERSTATE_U_TURN))) {
+        return;
+    }
+    // Hard: every 2 minutes a tough fighter for the base
+    if (++sBoGuardTimer >= 120 * 30) {
+        f32 angle = SFModBoss_RandF() * 360.0f;
+        Actor* f;
+
+        sBoGuardTimer = 0;
+        f = SFModBoss_SpawnFighter(SFFIGHTER_TOUGH, gBosses[0].obj.pos.x + sinf(angle * M_DTOR) * 9000.0f, 2000.0f,
+                                   gBosses[0].obj.pos.z + cosf(angle * M_DTOR) * 9000.0f, angle + 180.0f, -1);
+        if (f != NULL) {
+            f->iwork[21] = SF_GUARD_CENTER;
+            f->state = SF360_STATE_ROAM;
+            f->aiIndex = -1;
+            SFModBoss_Log("Bolse: a tough fighter guards the base");
+        }
+    }
+}
+
+static void SFModBoss_AllRangeDebug(void) {
+    s32 twins = 0;
+    s32 enemies = 0;
+    s32 health = 0;
+    s32 i;
+
+    if (!sBossDebug || ((gGameFrameCount % 150) != 0)) {
+        return;
+    }
+    for (i = AI360_ENEMY; i < ARRAY_COUNT(gActors); i++) {
+        Actor* a = &gActors[i];
+
+        if ((a->obj.status != OBJ_ACTIVE) || (a->obj.id != OBJ_ACTOR_ALLRANGE) || (a->aiType >= AI360_GREAT_FOX) ||
+            SFModBoss_IsFighter(a)) {
+            continue;
+        }
+        enemies++;
+        twins += (a->iwork[22] == SF_TWIN_MARK);
+        health = MAX(health, a->health);
+    }
+    printf("[SFBoss] %d: event state %d timer %d, enemies %d (twins %d, highest health %d), tough fighters %d, "
+           "boss 1 state %d\n",
+           gCurrentLevel, gActors[0].state, gAllRangeEventTimer, enemies, twins, health,
+           SFModBoss_CountFighters(SFFIGHTER_TOUGH), gBosses[1].state);
+    fflush(stdout);
+}
+
+/* ------------------------------------------------------------------------------------------------
  * Andross (Venom 2)
  *  the head: picks its attacks at random (the original runs them in a fixed order and answers hits on its eyes
  *  with the electro attack), with half the pauses between them (its rest, the hovering before a hand attack, the
@@ -2365,7 +2748,22 @@ void SFModBoss_NewPlaythrough(void) {
 }
 
 void SFModBoss_OnNewActor(void* actorPtr) {
-    (void) actorPtr;
+    Actor* a = (Actor*) actorPtr;
+
+    if ((a->obj.id == OBJ_ACTOR_ALLRANGE) && (a->aiType == AI360_EVENT_HANDLER)) {
+        // an all-range mission starts (again)
+        sBoGuardTimer = 0;
+        sBoPrevState = -1;
+    }
+    if (!SFModBoss_On() || (a->obj.id != OBJ_ACTOR_ALLRANGE) ||
+        ((gCurrentLevel != LEVEL_FORTUNA) && (gCurrentLevel != LEVEL_BOLSE))) {
+        return;
+    }
+    // Fortuna, Bolse: the regular enemies have twice the health
+    if ((a->aiType >= AI360_ENEMY) && (a->aiType < AI360_GREAT_FOX) && !SFModBoss_IsFighter(a) && (a->health > 0) &&
+        (a->health < 1000)) {
+        a->health *= 2;
+    }
 }
 
 bool SFModBoss_ActorIsBossPart(void* actorPtr) {
@@ -2435,6 +2833,18 @@ void SFModBoss_Update(void) {
             break;
         case LEVEL_VENOM_ANDROSS:
             SFModBoss_AndrossUpdate();
+            break;
+        case LEVEL_SECTOR_Z:
+            SFModBoss_SectorZUpdate();
+            SFModBoss_AllRangeDebug();
+            break;
+        case LEVEL_BOLSE:
+            SFModBoss_BolseUpdate();
+            SFModBoss_AllRangeDebug();
+            break;
+        case LEVEL_FORTUNA:
+        case LEVEL_KATINA:
+            SFModBoss_AllRangeDebug();
             break;
         default:
             break;

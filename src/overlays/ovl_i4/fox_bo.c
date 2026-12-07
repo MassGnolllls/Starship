@@ -124,6 +124,7 @@ void Bolse_8018BD60(ActorEvent* this) {
                 actor->aiType = i;
                 Object_SetInfo(&actor->info, actor->obj.id);
                 AUDIO_PLAY_SFX(NA_SE_ARWING_ENGINE_FG, actor->sfxSource, 4);
+                SFModBoss_TwinEnemy(actor, 6); // @mod: difficulty: Hard twice as many
                 break;
             }
         }
@@ -194,6 +195,7 @@ void Bolse_SpawnEnemies(ActorEvent* this, s32 count) {
 
             Object_SetInfo(&enemy->info, enemy->obj.id);
             AUDIO_PLAY_SFX(NA_SE_ARWING_ENGINE_FG, enemy->sfxSource, 4);
+            SFModBoss_TwinEnemy(enemy, count); // @mod: difficulty: Hard twice as many
 
             this->counter_04E++;
             if (this->counter_04E >= 5) {

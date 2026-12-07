@@ -6,6 +6,7 @@
 
 #include "global.h"
 #include "assets/ast_fortuna.h"
+#include "port/sfmod/SFModBoss.h"
 
 // Spawns up to 10 enemies from the center base.
 void Fortuna_SpawnEnemies(ActorEvent* this) {
@@ -59,6 +60,7 @@ void Fortuna_SpawnEnemies(ActorEvent* this) {
                     enemy->itemDrop = DROP_SILVER_RING_50p;
                     Object_SetInfo(&enemy->info, enemy->obj.id);
                     AUDIO_PLAY_SFX(NA_SE_EN_ENGINE_01, enemy->sfxSource, 4);
+                    SFModBoss_TwinEnemy(enemy, 10); // @mod: difficulty: Hard twice as many
                     break;
                 }
             }

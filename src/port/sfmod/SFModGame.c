@@ -773,6 +773,7 @@ static void SFModGame_NewActor(s32 i) {
     sTwinLaser[i] = false;
     sBombs[i] = 0;
     sBombTimer[i] = 0;
+    SFModBoss_OnNewActor(a); // (it may change its health)
     sMaxHealth[i] = a->health;
     sLastShot[i] = 0;
     sShotGap[i] = 0;
@@ -783,7 +784,6 @@ static void SFModGame_NewActor(s32 i) {
     } else {
         sSynth[i] = SFModGame_IsSilentEnemy(a->obj.id) ? SFSYNTH_YES : SFSYNTH_NO;
     }
-    SFModBoss_OnNewActor(a);
 }
 
 // a new actor in the slot? (called every frame and when a shot or script of the actor is reported)

@@ -7,6 +7,7 @@
 #include "prevent_bss_reordering.h"
 #include "global.h"
 #include "assets/ast_katina.h"
+#include "port/sfmod/SFModBoss.h" // @mod
 
 Vec3f D_i4_8019F0F0[] = { { 7000.0f, 500.0f, -50 }, { 7700.0f, 550.0f, -50.0f }, { 6000.0f, 300.0f, 1950.0f } };
 Vec3f D_i4_8019F114[] = { { -30.0f, 0.0f, 0.0f }, { -30.0f, 0.0f, 0.0f }, { 0.0f, 5.0f, -40.0f } };
@@ -827,6 +828,8 @@ void Katina_SetOutcomingEnemyAngle(KaSaucerer* this) {
     f32 angle;
     f32 distY;
     s32 i;
+    s32 k;
+    Vec3f hatchPos;
 
     for (i = 0, angle = 360.0f; i < 4; i++) {
         if (this->swork[i + BOSS_HATCH_1_HP] > 0) {
@@ -834,7 +837,12 @@ void Katina_SetOutcomingEnemyAngle(KaSaucerer* this) {
             if (distY > 360.0f) {
                 distY -= 360.0f;
             }
-            Katina_BossSpawnEnemies(this, &this->vwork[i + 1], distY);
+            // @mod: difficulty: Hard two enemies from each hatch (the second a bit lower)
+            for (k = 0; k < SFModBoss_KatinaHatchEnemies(); k++) {
+                hatchPos = this->vwork[i + 1];
+                hatchPos.y -= k * 250.0f;
+                Katina_BossSpawnEnemies(this, &hatchPos, distY);
+            }
         }
         angle -= 90.0f;
     }
