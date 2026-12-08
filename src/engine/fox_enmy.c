@@ -2320,6 +2320,7 @@ void ItemSupplyRing_Update(Item* this) {
                 this->timer_48 = 50;
                 if (this->obj.id == OBJ_ITEM_SILVER_RING) {
                     gPlayer[this->playerNum].heal += 32;
+                    SFModGame_HealTeam(32); // @mod: difficulty: the team gets it too
                     Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_SHIELD_RING, this->playerNum);
                 } else if (this->obj.id == OBJ_ITEM_GOLD_RING) {
                     gGoldRingCount[0]++;
@@ -2331,14 +2332,17 @@ void ItemSupplyRing_Update(Item* this) {
                             gLifeCount[this->playerNum]++;
                         }
                         gPlayer[this->playerNum].heal += 32;
+                        SFModGame_HealTeam(32); // @mod: difficulty: the team gets it too
                         BonusText_Display(gPlayer[this->playerNum].pos.x, gPlayer[this->playerNum].pos.y,
                                           gPlayer[this->playerNum].trueZpos, BONUS_TEXT_1UP);
                     } else {
                         gPlayer[this->playerNum].heal += 32;
+                        SFModGame_HealTeam(32); // @mod: difficulty: the team gets it too
                         Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_GOLD_RING, this->playerNum);
                     }
                 } else {
                     gPlayer[this->playerNum].heal += 128;
+                    SFModGame_HealTeam(128); // @mod: difficulty: the team gets it too
                     Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_SHIELD_RING_M, this->playerNum);
                 }
             }

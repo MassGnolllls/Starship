@@ -7,13 +7,14 @@
 #include "SFModScript.h"
 #include "SFMod.h"
 #include "global.h"
+#include "assets/ast_radio.h"
 
 /*
  * Main game: setup screen, playthrough state and the general rules of the difficulties.
  *
  * Easy is the original game. Medium and Hard (the rules of the single bosses and missions are in SFModBoss.c):
  *  - bosses have +50% / +100% health (they take 1/1.5 or 1/2 of the damage)
- *  - Star Wolf flies with AI level 4 / 7 and has the shields Fox has with three gold rings (383 instead of 100);
+ *  - Star Wolf flies with AI level 4 / 7 and has the shields Fox has without gold rings (255 instead of 100);
  *    the team flies on the same level as Star Wolf (and takes less damage, like better pilots)
  *  - regular enemies in the dogfights fly with AI level 7
  *  - enemies that shoot in the original shoot twice as fast: every shot comes once more after half the time
@@ -97,6 +98,7 @@ static void SFModGame_NewPlaythrough(void) {
         gSFRun.personality[i] = SFModGame_Rand() % SFAI_PersonalityCount();
     }
     gSFRun.redRoute = false;
+    gSFRun.wolfMetLevels = 0;
     gSFRun.gauntletIndex = 0;
     gSFRun.gauntletCount = 0;
     if (gSFRun.mode == SFGAME_GAUNTLET) {
@@ -257,7 +259,8 @@ uint16_t SFModGame_ScaleActorDamage(void* actorPtr, int32_t sourceId, uint16_t d
 }
 
 int32_t SFModGame_StarWolfHealth(void) {
-    return SFModGame_Medium() ? 383 : 100;
+    // Medium/Hard: as many shields as Fox has without the three gold rings
+    return SFModGame_Medium() ? 255 : 100;
 }
 
 int32_t SFModGame_StarWolfFleeHealth(void) {
@@ -347,6 +350,8 @@ typedef struct {
 #define SF_REPLAYS 128
 static SFShotReplay sReplays[SF_REPLAYS];
 static s32 sFireStats[4]; // own shots, replays, new shooters' shots, extra bullets (debug)
+static s32 sFireLost;      // extra bullets that found no free effect slot (debug)
+static s32 sEffectsPeak;   // most effects at once (debug)
 
 // fox_enmy2.c shooting actions of event scripts
 #define SF_EVACT_SHOOTING                                                                                        \
@@ -477,9 +482,10 @@ void SFModGame_DoubleShot(void* effectPtr, float yawOffset) {
             d->index = i;
             SFModGame_TurnShot(d, yawOffset, (SFModGame_RandF() - 0.5f) * 3.0f);
             sFireStats[3]++;
-            break;
+            return;
         }
     }
+    sFireLost++;
 }
 
 // an aimed laser at Fox, turned yawOffset degrees (Star Wolf's bomb burst)
@@ -917,7 +923,64 @@ bool SFModGame_ActorHasTwinLaser(void* actorPtr) {
     return gSFRun.active && (i >= 0) && (i < SFGAME_ACTORS) && sTwinLaser[i];
 }
 
+static void SFModGame_CheckpointUpdate(void);
+static void SFModGame_BossPracticeUpdate(void);
+static bool sBossTimerDone = false; // boss practice: the event timer jumped in this level (All-Range Mode)
+
+// tests only: SFMOD_TEST_ITEMS=<letters> puts one power-up per 2 s right on Fox from frame 300 on
+// (g gold ring, s silver ring, S silver star, l laser, b bomb)
+static void SFModGame_TestItems(void) {
+    static const char* sItems = NULL;
+    static bool sRead = false;
+    static s32 sNext = 0;
+    s32 id;
+    s32 i;
+
+    if (!sRead) {
+        sRead = true;
+        sItems = getenv("SFMOD_TEST_ITEMS");
+    }
+    if ((sItems == NULL) || (sItems[sNext] == '\0') || (gPlayer[0].state != PLAYERSTATE_ACTIVE) ||
+        (gGameFrameCount < 300) || ((gGameFrameCount % 60) != 0)) {
+        return;
+    }
+    switch (sItems[sNext++]) {
+        case 'g':
+            id = OBJ_ITEM_GOLD_RING;
+            break;
+        case 's':
+            id = OBJ_ITEM_SILVER_RING;
+            break;
+        case 'S':
+            id = OBJ_ITEM_SILVER_STAR;
+            break;
+        case 'l':
+            id = OBJ_ITEM_LASERS;
+            break;
+        default:
+            id = OBJ_ITEM_BOMB;
+            break;
+    }
+    for (i = 0; i < ARRAY_COUNT(gItems); i++) {
+        if (gItems[i].obj.status == OBJ_FREE) {
+            Item_Initialize(&gItems[i]);
+            gItems[i].obj.status = OBJ_INIT;
+            gItems[i].obj.id = id;
+            gItems[i].obj.pos.x = gPlayer[0].pos.x;
+            gItems[i].obj.pos.y = gPlayer[0].pos.y;
+            gItems[i].obj.pos.z = gPlayer[0].trueZpos;
+            Object_SetInfo(&gItems[i].info, id);
+            printf("[SFGame] frame %d: test item %d on Fox\n", gGameFrameCount, id);
+            fflush(stdout);
+            break;
+        }
+    }
+}
+
 void SFModGame_Update(void) {
+    SFModGame_TestItems();
+    SFModGame_CheckpointUpdate();
+    SFModGame_BossPracticeUpdate();
     s32 i;
 
     if (!gSFRun.active || gVersusMode || (gPlayer == NULL)) {
@@ -1008,6 +1071,16 @@ void SFModGame_Update(void) {
         SFModGame_FireReplays();
     }
     SFModBoss_Update();
+    if (sFireDebug) {
+        s32 used = 0;
+
+        for (i = 0; i < ARRAY_COUNT(gEffects); i++) {
+            if (gEffects[i].obj.status != OBJ_FREE) {
+                used++;
+            }
+        }
+        sEffectsPeak = MAX(sEffectsPeak, used);
+    }
     if (sFireDebug && ((gGameFrameCount % 300) == 0)) {
         s32 synth = 0;
 
@@ -1017,10 +1090,12 @@ void SFModGame_Update(void) {
             }
         }
         printf("[SFFire] frame %d: own shots %d, replays %d, new shooters' shots %d, extra bullets %d, new shooters "
-               "now %d\n",
-               gGameFrameCount, sFireStats[0], sFireStats[1], sFireStats[2], sFireStats[3], synth);
+               "now %d, effects peak %d, extra lost %d\n",
+               gGameFrameCount, sFireStats[0], sFireStats[1], sFireStats[2], sFireStats[3], synth, sEffectsPeak,
+               sFireLost);
         fflush(stdout);
         memset(sFireStats, 0, sizeof(sFireStats));
+        sEffectsPeak = sFireLost = 0;
     }
 }
 
@@ -1320,6 +1395,306 @@ void SFModGame_StoryTargets(void* actorPtr) {
 // Wolf's "What the heck?!" when Fox shakes him off with a loop: once a loop (a loop takes less than 3 s)
 static s32 sHeckFrame = -1000;
 
+// Medium/Hard: power-ups that heal Fox (silver ring, gold ring, silver star) heal the team too; the third gold ring
+// extends Fox's shields to 383 and the team's with them (Play_GetMaxShields: for this mission)
+static s32 SFModGame_TeamMaxShields(void) {
+    return (gSFRun.active && !gVersusMode && SFModGame_Medium()) ? Play_GetMaxShields() : 255;
+}
+
+void SFModGame_HealTeam(int32_t amount) {
+    s32 max = SFModGame_TeamMaxShields();
+    s32 i;
+
+    if (!gSFRun.active || gVersusMode || !SFModGame_Medium() || (gCurrentLevel == LEVEL_TRAINING)) {
+        return;
+    }
+    for (i = TEAM_ID_FALCO; i <= TEAM_ID_PEPPY; i++) {
+        if (gTeamShields[i] > 0) {
+            gTeamShields[i] = MIN(gTeamShields[i] + amount, max);
+        }
+    }
+    if (sStoryAIDebug) {
+        printf("[SFGame] frame %d: team healed by %d (max %d): %d %d %d\n", gGameFrameCount, amount, max,
+               gTeamShields[TEAM_ID_FALCO], gTeamShields[TEAM_ID_SLIPPY], gTeamShields[TEAM_ID_PEPPY]);
+        fflush(stdout);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * After a death (story and gauntlet, every difficulty) the player chooses how to go on from the last checkpoint:
+ *  - with the power-ups he had at the checkpoint (laser, bombs) and full shields (the original: single laser, 3 bombs)
+ *  - or with the hyper laser, 9 bombs and the whole team repaired (100%), but the total hits of the run are halved
+ * The power-ups are noted at the start of every level and whenever a checkpoint is passed.
+ * ------------------------------------------------------------------------------------------------ */
+
+enum { SFDEATH_NONE, SFDEATH_CHOOSING, SFDEATH_CHOSEN };
+
+static void SFModGame_HudText(s32 y, f32 scale, const char* text);
+
+static s32 sDeathState = SFDEATH_NONE;
+static s32 sDeathCursor;
+static s32 sDeathChoice;
+static s32 sDeathStickWait;
+static s32 sCpLaser = LASERS_SINGLE; // power-ups at the last checkpoint (or the start of the level)
+static s32 sCpBombs = 3;
+static bool sCpPending;              // note them once the player is under way
+static f32 sCpPath;
+static s32 sCpLoad;
+static s32 sCpAllRange;
+
+static bool SFModGame_DeathChoiceOn(void) {
+    return gSFRun.active && !gVersusMode && (gSFRun.mode != SFGAME_PRACTICE) && (gCurrentLevel != LEVEL_TRAINING);
+}
+
+static void SFModGame_NoteCheckpoint(const char* why) {
+    sCpLaser = gLaserStrength[0];
+    sCpBombs = gBombCount[0];
+    sCpPath = gSavedPathProgress;
+    sCpLoad = gSavedObjectLoadIndex;
+    sCpAllRange = gAllRangeCheckpoint;
+    if (sStoryAIDebug) {
+        printf("[SFGame] frame %d: power-ups noted (%s): laser %d, bombs %d\n", gGameFrameCount, why, sCpLaser,
+               sCpBombs);
+        fflush(stdout);
+    }
+}
+
+// SFModGame_Update: note the power-ups, give the chosen ones after a restart
+static void SFModGame_CheckpointUpdate(void) {
+    Player* pl = &gPlayer[0];
+    bool underWay = (pl->state == PLAYERSTATE_LEVEL_INTRO) || (pl->state == PLAYERSTATE_ACTIVE);
+
+    if (!SFModGame_DeathChoiceOn()) {
+        return;
+    }
+    if (sDeathState == SFDEATH_CHOSEN) {
+        if (!underWay) {
+            return;
+        }
+        sDeathState = SFDEATH_NONE;
+        if (sDeathChoice == 0) {
+            gLaserStrength[0] = sCpLaser;
+            gBombCount[0] = sCpBombs;
+        } else {
+            gLaserStrength[0] = LASERS_HYPER;
+            gBombCount[0] = 9;
+        }
+        pl->shields = Play_GetMaxShields();
+        printf("[SFGame] after the death: %s (laser %d, bombs %d, total hits %d, mission hits %d)\n",
+               (sDeathChoice == 0) ? "power-ups from the checkpoint" : "hyper laser, 9 bombs, team repaired",
+               gLaserStrength[0], gBombCount[0], gTotalHits, gHitCount);
+        fflush(stdout);
+        return;
+    }
+    if (sCpPending) {
+        if (underWay) {
+            sCpPending = false;
+            SFModGame_NoteCheckpoint("level start");
+        }
+        return;
+    }
+    if (underWay && ((gSavedPathProgress != sCpPath) || (gSavedObjectLoadIndex != sCpLoad) ||
+                     (gAllRangeCheckpoint != sCpAllRange))) {
+        SFModGame_NoteCheckpoint("checkpoint");
+    }
+}
+
+bool SFModGame_DeathChoiceWait(void) {
+    OSContPad* press = &gControllerPress[gMainController];
+    s32 stickY = press->stick_y;
+    s32 i;
+
+    if (!SFModGame_DeathChoiceOn() || (gFadeoutType != 7) || (gLifeCount[gPlayerNum] < 0)) {
+        return false;
+    }
+    if (sDeathState == SFDEATH_CHOSEN) {
+        return false;
+    }
+    if (sDeathState == SFDEATH_NONE) {
+        sDeathState = SFDEATH_CHOOSING;
+        sDeathCursor = 0;
+        sDeathStickWait = 15; // a stick still held from the crash doesn't move the cursor at once
+    }
+    if (sDeathStickWait > 0) {
+        sDeathStickWait--;
+    } else if ((stickY > 40) || (press->button & U_JPAD)) {
+        sDeathCursor = 0;
+        sDeathStickWait = 8;
+    } else if ((stickY < -40) || (press->button & D_JPAD)) {
+        sDeathCursor = 1;
+        sDeathStickWait = 8;
+    }
+    if (!(press->button & (A_BUTTON | START_BUTTON))) {
+        return true;
+    }
+    press->button &= ~(A_BUTTON | START_BUTTON);
+    sDeathChoice = sDeathCursor;
+    sDeathState = SFDEATH_CHOSEN;
+    AUDIO_PLAY_SFX(NA_SE_DECIDE, gDefaultSfxSource, 4);
+    if (sDeathChoice == 1) {
+        // the restart takes the hits and the team from the checkpoint
+        gTotalHits /= 2;
+        gSavedHitCount /= 2;
+        for (i = TEAM_ID_FALCO; i <= TEAM_ID_PEPPY; i++) {
+            gSavedTeamShields[i] = 255;
+        }
+    }
+    return false;
+}
+
+void SFModGame_DrawOverFill(void) {
+    char text[48];
+    s32 i;
+
+    if ((sDeathState != SFDEATH_CHOOSING) || (gGameState != GSTATE_PLAY) || (gFillScreenAlpha < 255)) {
+        return;
+    }
+    gDPSetTextureFilter(gMasterDisp++, G_TF_POINT);
+    RCP_SetupDL(&gMasterDisp, SETUPDL_83);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+    SFModGame_HudText(70, 1.0f, "CONTINUE FROM THE CHECKPOINT");
+    for (i = 0; i < 2; i++) {
+        bool on = (sDeathCursor == i);
+        s32 y = 104 + i * 34;
+
+        if (on && ((gGameFrameCount % 20) < 14)) {
+            gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 0, 255);
+        } else {
+            gDPSetPrimColor(gMasterDisp++, 0, 0, on ? 200 : 110, on ? 200 : 110, on ? 0 : 110, 255);
+        }
+        if (i == 0) {
+            SFModGame_HudText(y, 1.0f, "POWER-UPS FROM THE CHECKPOINT");
+        } else {
+            SFModGame_HudText(y, 1.0f, "HYPER LASER - 9 BOMBS - TEAM REPAIRED");
+            snprintf(text, sizeof(text), "TOTAL HITS %d BECOME %d", gTotalHits + gSavedHitCount,
+                     (gTotalHits / 2) + (gSavedHitCount / 2));
+            SFModGame_HudText(y + 12, 0.85f, text);
+        }
+    }
+    gDPSetPrimColor(gMasterDisp++, 0, 0, 160, 160, 160, 255);
+    SFModGame_HudText(186, 0.85f, "A: OK");
+    gDPSetTextureFilter(gMasterDisp++, G_TF_BILERP);
+}
+
+void SFModGame_OnInitLevel(void) {
+    s32 i;
+
+    sBossTimerDone = false;
+
+    if (sDeathState != SFDEATH_CHOSEN) {
+        sCpPending = true; // a level starts: note its power-ups once Fox is under way
+    }
+
+    // extended shields (the three gold rings) only last for the mission, like Fox's
+    for (i = TEAM_ID_FALCO; i <= TEAM_ID_PEPPY; i++) {
+        gTeamShields[i] = MIN(gTeamShields[i], 255);
+        gSavedTeamShields[i] = MIN(gSavedTeamShields[i], 255);
+    }
+}
+
+int32_t SFModGame_TeamShieldBar(int32_t shields) {
+    s32 max = SFModGame_TeamMaxShields();
+
+    if ((shields <= 0) || (max <= 255)) {
+        return shields;
+    }
+    return (shields * 255) / max;
+}
+
+// Star Wolf's intro lines by encounter (story and gauntlet; practice keeps each level's own): the first encounter of
+// a playthrough has Fortuna's lines, every later one Bolse's ("Star Wolf again?!"), Venom 2 its own
+void SFModGame_OnStarWolfMet(void) {
+    if (gSFRun.active && (gCurrentLevel >= 0) && (gCurrentLevel < 32)) {
+        gSFRun.wolfMetLevels |= 1u << gCurrentLevel;
+    }
+}
+
+uint16_t* SFModGame_WolfIntroLine(int32_t who, uint16_t* original) {
+    static char* const sFortuna[] = { gMsg_ID_9250, gMsg_ID_9260, gMsg_ID_9270, gMsg_ID_9280, gMsg_ID_9285 };
+    static char* const sBolse[] = { gMsg_ID_11100, gMsg_ID_11110, gMsg_ID_11120, gMsg_ID_11130, gMsg_ID_11241 };
+    s32 met = 0;
+    s32 i;
+
+    if (!gSFRun.active || (gSFRun.mode == SFGAME_PRACTICE) || (gCurrentLevel == LEVEL_VENOM_2) || (who < 0) ||
+        (who > 4)) {
+        return original;
+    }
+    for (i = 0; i < 32; i++) {
+        if (gSFRun.wolfMetLevels & (1u << i)) {
+            met++;
+        }
+    }
+    if (sStoryAIDebug) {
+        printf("[SFGame] Star Wolf intro line %d: encounter %d (%s)\n", who, met, (met <= 1) ? "Fortuna" : "Bolse");
+        fflush(stdout);
+    }
+    if (met <= 1) {
+        if ((who == 2) && (gTeamShields[TEAM_ID_PEPPY] > 0)) {
+            return (u16*) gMsg_ID_9275; // "Peppy! Long time no see!"
+        }
+        return (u16*) sFortuna[who];
+    }
+    return (u16*) sBolse[who];
+}
+
+// Star Wolf crashing into something (a tower, a mountain, another plane): in the original the pilot goes down at
+// once. Now he takes the damage Fox would take (40, expert mode 80), at most once in 20 frames, and breaks away.
+static u32 sCrashReady[SFGAME_ACTORS];
+
+bool SFModGame_StarWolfCrash(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    s32 i = a->index;
+
+    if ((i < 0) || (i >= SFGAME_ACTORS) || !SFModGame_IsStarWolf(a->aiType)) {
+        return false;
+    }
+    a->dmgType = DMG_NONE;
+    if ((s32) (gGameFrameCount - sCrashReady[i]) < 0) {
+        return true;
+    }
+    sCrashReady[i] = gGameFrameCount + 20;
+    a->dmgType = DMG_BEAM;
+    a->damage = gExpertMode ? 80 : 40;
+    if (a->state < 7) {
+        a->iwork[16] = 9; // break away
+    }
+    if (sStoryAIDebug) {
+        printf("[SFGame] frame %d: %d crashed (health %d)\n", gGameFrameCount, a->aiType, a->health);
+        fflush(stdout);
+    }
+    return true;
+}
+
+// Star Wolf: loops and U-turns share a cooldown of 10 s per pilot (every encounter, every difficulty). Called right
+// before a queued maneuver (iwork[16]) becomes the actor's state: a blocked one is dropped.
+static u32 sManeuverReady[SFGAME_ACTORS]; // gGameFrameCount from which the pilot may loop or turn again
+static u32 sManeuverSerial[SFGAME_ACTORS];
+
+void SFModGame_ManeuverCooldown(void* actorPtr) {
+    Actor* a = (Actor*) actorPtr;
+    s32 i = a->index;
+
+    if ((i < 0) || (i >= SFGAME_ACTORS) || !SFModGame_IsStarWolf(a->aiType) || (a->state >= 7) ||
+        ((a->iwork[16] != 7) && (a->iwork[16] != 8))) {
+        return;
+    }
+    SFModGame_TrackActor(i);
+    if (sManeuverSerial[i] != sSerial[i]) {
+        // a new pilot in this slot (a new encounter): no cooldown yet
+        sManeuverSerial[i] = sSerial[i];
+        sManeuverReady[i] = gGameFrameCount;
+    }
+    if ((s32) (gGameFrameCount - sManeuverReady[i]) < 0) {
+        a->iwork[16] = 0;
+        return;
+    }
+    sManeuverReady[i] = gGameFrameCount + 300;
+    if (sStoryAIDebug) {
+        printf("[SFGame] frame %d: %d %s\n", gGameFrameCount, a->aiType, (a->iwork[16] == 7) ? "loops" : "turns");
+        fflush(stdout);
+    }
+}
+
 bool SFModGame_OncePerSomersault(void) {
     if ((u32) (gGameFrameCount - sHeckFrame) < 90) {
         if (sStoryAIDebug) {
@@ -1489,6 +1864,181 @@ static const SFPracticeMission sPracticeMissions[] = {
     { LEVEL_VENOM_2, "VENOM 2", false },         // the original Area 6 route: Star Wolf, real Andross
 };
 
+/* Boss practice: every boss, right before it (endless tries, the practice power-ups). On rails the level starts like
+ * from a checkpoint just before the boss in the level's object list (Macbeth: before the train's last part); in
+ * All-Range Mode the event timer jumps to just before the boss comes; Bolse and Venom 2 start with theirs, the real
+ * Andross skips the maze before him. The Corneria carrier is fought on the sea route (7000 to the right; on the main
+ * route it only flies past). */
+typedef struct SFPracticeBoss {
+    const char* name;
+    s32 level;
+    s32 phase;
+    s32 obj;    // on rails: the boss in the level's object list
+    f32 path;   // on rails without one: where to start
+    s32 timer;  // All-Range Mode: the event timer
+    f32 xRoute; // on rails: the route's sideways offset (Corneria's sea route)
+} SFPracticeBoss;
+
+static const SFPracticeBoss sPracticeBosses[] = {
+    { "CORNERIA - GRANGA", LEVEL_CORNERIA, 0, OBJ_BOSS_CO_GRANGA, 0.0f, 0 },
+    { "CORNERIA - CARRIER", LEVEL_CORNERIA, 0, OBJ_BOSS_CO_CARRIER, 0.0f, 0, 7000.0f },
+    { "METEO - CRUSHER", LEVEL_METEO, 0, OBJ_BOSS_ME_CRUSHER, 0.0f, 0 },
+    { "FORTUNA - STAR WOLF", LEVEL_FORTUNA, 0, 0, 0.0f, 96 * 30 - 90 },
+    { "KATINA - SAUCERER", LEVEL_KATINA, 0, 0, 0.0f, 3800 },
+    { "AQUAS - BACOON", LEVEL_AQUAS, 0, OBJ_BOSS_AQ_BACOON, 0.0f, 0 },
+    { "SECTOR X - SPYBORG", LEVEL_SECTOR_X, 0, OBJ_BOSS_SX_SPYBORG, 0.0f, 0 },
+    { "SOLAR - VULKAIN", LEVEL_SOLAR, 0, OBJ_BOSS_SO_VULKAIN, 0.0f, 0 },
+    { "SECTOR Y - SHOGUN", LEVEL_SECTOR_Y, 0, OBJ_BOSS_SY_SHOGUN, 0.0f, 0 },
+    { "ZONESS - SARUMARINE", LEVEL_ZONESS, 0, OBJ_BOSS_ZO_SARUMARINE, 0.0f, 0 },
+    { "TITANIA - GORAS", LEVEL_TITANIA, 0, OBJ_BOSS_TI_GORAS, 0.0f, 0 },
+    { "MACBETH - TRAIN", LEVEL_MACBETH, 0, 0, 98000.0f, 0 },
+    { "BOLSE - BASE", LEVEL_BOLSE, 0, 0, 0.0f, 0 },
+    { "AREA 6 - GORGON", LEVEL_AREA_6, 0, OBJ_BOSS_A6_GORGON, 0.0f, 0 },
+    { "VENOM 1 - GOLEMECH", LEVEL_VENOM_1, 0, OBJ_BOSS_VE1_GOLEMECH, 0.0f, 0 },
+    { "VENOM 1 - ANDROSS", LEVEL_VENOM_ANDROSS, 0, OBJ_BOSS_AND_ANDROSS, 0.0f, 0 },
+    { "VENOM 2 - STAR WOLF", LEVEL_VENOM_2, 0, 0, 0.0f, 0 },
+    { "VENOM 2 - ANDROSS", LEVEL_VENOM_ANDROSS, 1, 0, 0.0f, 0 },
+};
+
+static const SFPracticeBoss* SFModGame_Boss(void) {
+    return &sPracticeBosses[CLAMP(gSFRun.practiceBoss, 0, ARRAY_COUNT(sPracticeBosses) - 1)];
+}
+
+static bool SFModGame_BossPractice(void) {
+    return gSFRun.active && !gVersusMode && (gSFRun.mode == SFGAME_PRACTICE) && gSFRun.bossPractice;
+}
+
+// Corneria's event actors 1045, 1049 and 1050 only set the ground (grass, rock, water): the last one on the route
+static s32 SFModGame_BossGround(ObjectInit* list, s32 end, f32 xRoute) {
+    s32 surface = SURFACE_WATER; // Corneria starts over the sea
+    s32 i;
+
+    for (i = 0; (i < end) && (list[i].id > OBJ_INVALID); i++) {
+        if (fabsf(list[i].xPos - xRoute) >= 4000.0f) {
+            continue;
+        }
+        switch (list[i].id) {
+            case ACTOR_EVENT_ID + 45:
+                surface = SURFACE_GRASS;
+                break;
+            case ACTOR_EVENT_ID + 49:
+                surface = SURFACE_ROCK;
+                break;
+            case ACTOR_EVENT_ID + 50:
+                surface = SURFACE_WATER;
+                break;
+        }
+    }
+    return surface;
+}
+
+void SFModGame_BossPracticeJump(void) {
+    const SFPracticeBoss* boss;
+    ObjectInit* list;
+    Player* player = &gPlayer[0];
+    s32 i;
+
+    if (!SFModGame_BossPractice() || (gLevelMode != LEVELMODE_ON_RAILS)) {
+        return;
+    }
+    boss = SFModGame_Boss();
+    if ((boss->level != gCurrentLevel) || (gLevelPhase != boss->phase)) {
+        return;
+    }
+    // every try: on the boss's route (the object loader and the carrier go by it)
+    player->xPath = player->xPathTarget = player->pos.x = boss->xRoute;
+    if ((gSavedObjectLoadIndex != 0) || (gSavedPathProgress != 0.0f)) {
+        return; // a try after a death goes on from this "checkpoint"
+    }
+    list = SEGMENTED_TO_VIRTUAL(gLevelObjectInits[gCurrentLevel]);
+    if (list == NULL) {
+        return;
+    }
+    if (boss->path > 0.0f) {
+        gSavedPathProgress = boss->path;
+    } else if (boss->obj != 0) {
+        for (i = 0; (i < 10000) && (list[i].id > OBJ_INVALID); i++) {
+            if ((list[i].id == boss->obj) && (fabsf(list[i].xPos - boss->xRoute) < 4000.0f)) {
+                gSavedPathProgress = MAX(list[i].zPos1 - 1500.0f, 0.0f);
+                break;
+            }
+        }
+    }
+    if (gSavedPathProgress == 0.0f) {
+        return;
+    }
+    // the first object not behind the start (the loader stops at an object behind the path)
+    gSavedObjectLoadIndex = 1;
+    while ((list[gSavedObjectLoadIndex].id > OBJ_INVALID) && (list[gSavedObjectLoadIndex].zPos1 < gSavedPathProgress)) {
+        gSavedObjectLoadIndex++;
+    }
+    if (gCurrentLevel == LEVEL_CORNERIA) {
+        gSavedGroundSurface = SFModGame_BossGround(list, gSavedObjectLoadIndex, boss->xRoute);
+    }
+    printf("[SFGame] boss practice: %s, path %.0f, object %d, route %.0f, ground %d\n", boss->name, gSavedPathProgress,
+           gSavedObjectLoadIndex, boss->xRoute, gSavedGroundSurface);
+    fflush(stdout);
+}
+
+// Macbeth: a restart places the train for the checkpoint, far behind Fox here; the locomotive goes 4000 ahead of him
+// at his speed, where it would run (the cars past those still coupled fall back as usual)
+extern f32 sMaTrainSpeedTarget;
+
+static void SFModGame_BossTrain(void) {
+    Actor* loco = NULL;
+    f32 dz;
+    s32 i;
+
+    for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+        if ((gActors[i].obj.status != OBJ_FREE) && (gActors[i].obj.id == OBJ_ACTOR_MA_LOCOMOTIVE)) {
+            loco = &gActors[i];
+            break;
+        }
+    }
+    if (loco == NULL) {
+        return;
+    }
+    dz = (gPlayer[0].trueZpos - 4000.0f) - loco->obj.pos.z;
+    for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+        if ((gActors[i].obj.status != OBJ_FREE) && (gActors[i].obj.id >= OBJ_ACTOR_MA_LOCOMOTIVE) &&
+            (gActors[i].obj.id <= OBJ_ACTOR_MA_TRAIN_CAR_7)) {
+            gActors[i].obj.pos.z += dz;
+        }
+    }
+    sMaTrainSpeedTarget = -15.0f;
+    printf("[SFGame] boss practice: the train moved by %.0f\n", dz);
+    fflush(stdout);
+}
+
+// All-Range Mode: the event timer jumps to just before the boss once Fox is under way; the real Andross: like
+// reaching the end of the maze (the fight then goes on rails)
+
+static void SFModGame_BossPracticeUpdate(void) {
+    const SFPracticeBoss* boss;
+
+    if (!SFModGame_BossPractice() || sBossTimerDone || (gPlayer[0].state != PLAYERSTATE_ACTIVE)) {
+        return;
+    }
+    sBossTimerDone = true;
+    boss = SFModGame_Boss();
+    if ((boss->level != gCurrentLevel) || (boss->phase != gLevelPhase)) {
+        return;
+    }
+    if (gCurrentLevel == LEVEL_MACBETH) {
+        SFModGame_BossTrain();
+    } else if (gLevelMode != LEVELMODE_ALL_RANGE) {
+        return;
+    } else if (gCurrentLevel == LEVEL_VENOM_ANDROSS) {
+        gStartAndrossFightTimer = 1;
+        printf("[SFGame] boss practice: %s, past the maze\n", boss->name);
+        fflush(stdout);
+    } else if ((boss->timer > 0) && (gAllRangeEventTimer < boss->timer)) {
+        gAllRangeEventTimer = boss->timer;
+        printf("[SFGame] boss practice: %s, event timer %d\n", boss->name, gAllRangeEventTimer);
+        fflush(stdout);
+    }
+}
+
 int32_t SFModGame_PracticeMissionCount(void) {
     return ARRAY_COUNT(sPracticeMissions);
 }
@@ -1540,6 +2090,10 @@ int32_t SFModGame_FirstLevel(void) {
 
         gSFRun.redRoute = (gSFRun.gauntlet[stage] == LEVEL_VENOM_1);
         return gSFRun.gauntlet[stage];
+    }
+    if (gSFRun.bossPractice) {
+        gSFRun.redRoute = false;
+        return SFModGame_Boss()->level;
     }
     gSFRun.redRoute = sPracticeMissions[CLAMP(gSFRun.practiceMission, 0, ARRAY_COUNT(sPracticeMissions) - 1)].redRoute;
     return SFModGame_PracticeLevel(gSFRun.practiceMission);
@@ -1687,12 +2241,18 @@ void SFModGame_OnNextGameState(void) {
             if ((gNextGameState == GSTATE_MAP) || (gNextGameState == GSTATE_ENDING) ||
                 (gNextGameState == GSTATE_GAME_OVER) ||
                 (levelChange && (gNextLevel != LEVEL_VENOM_ANDROSS) &&
-                 !((gCurrentLevel == LEVEL_VENOM_1) && (gNextLevel == LEVEL_VENOM_2)))) {
+                 !((gCurrentLevel == LEVEL_VENOM_1) && (gNextLevel == LEVEL_VENOM_2))) ||
+                (levelChange && gSFRun.bossPractice)) {
                 SFModGame_ClearResult();
                 if ((gNextGameState != GSTATE_GAME_OVER) && (gGameState == GSTATE_PLAY)) {
-                    snprintf(sResultTitle, sizeof(sResultTitle), "MISSION COMPLETE");
-                    snprintf(sResultText, sizeof(sResultText), "%s   %d HITS", SFModGame_LevelName(gCurrentLevel),
-                             gHitCount);
+                    if (gSFRun.bossPractice) {
+                        snprintf(sResultTitle, sizeof(sResultTitle), "BOSS DEFEATED");
+                        snprintf(sResultText, sizeof(sResultText), "%s", SFModGame_Boss()->name);
+                    } else {
+                        snprintf(sResultTitle, sizeof(sResultTitle), "MISSION COMPLETE");
+                        snprintf(sResultText, sizeof(sResultText), "%s   %d HITS",
+                                 SFModGame_LevelName(gCurrentLevel), gHitCount);
+                    }
                 }
                 printf("[SFGame] practice mission over\n");
                 SFModGame_ToMenu();
@@ -1829,7 +2389,7 @@ void SFModGame_DrawHud(void) {
     if (gSFRun.mode == SFGAME_GAUNTLET) {
         snprintf(text, sizeof(text), "GAUNTLET  STAGE %d OF %d", gSFRun.gauntletIndex + 1, gSFRun.gauntletCount);
     } else {
-        snprintf(text, sizeof(text), "MISSION PRACTICE");
+        snprintf(text, sizeof(text), gSFRun.bossPractice ? "BOSS PRACTICE" : "MISSION PRACTICE");
     }
     SFModGame_HudText(36, 1.0f, text);
     if (paused) {
@@ -1899,9 +2459,14 @@ static s32 SFModGame_Wrap(s32 v, s32 lo, s32 hi) {
 
 static void SFModGame_Change(s32 dir) {
     switch (sMenuRow) {
-        case GROW_MODE:
-            gSFRun.mode = SFModGame_Wrap(gSFRun.mode + dir, 0, SFGAME_MODE_COUNT - 1);
+        case GROW_MODE: {
+            // story, gauntlet, mission practice, boss practice (a practice)
+            s32 idx = SFModGame_Wrap((gSFRun.bossPractice ? 3 : gSFRun.mode) + dir, 0, 3);
+
+            gSFRun.bossPractice = (idx == 3);
+            gSFRun.mode = gSFRun.bossPractice ? SFGAME_PRACTICE : idx;
             break;
+        }
         case GROW_DIFFICULTY:
             gSFRun.difficulty = SFModGame_Wrap(gSFRun.difficulty + dir, SFDIFF_EASY, SFDIFF_HARD);
             break;
@@ -1909,6 +2474,10 @@ static void SFModGame_Change(s32 dir) {
             gSFRun.expert = !gSFRun.expert;
             break;
         case GROW_MISSION:
+            if (gSFRun.bossPractice) {
+                gSFRun.practiceBoss = SFModGame_Wrap(gSFRun.practiceBoss + dir, 0, ARRAY_COUNT(sPracticeBosses) - 1);
+                break;
+            }
             gSFRun.practiceMission = SFModGame_Wrap(gSFRun.practiceMission + dir, 0, SFModGame_PracticeMissionCount() - 1);
             break;
         case GROW_LASER:
@@ -1924,6 +2493,8 @@ static void SFModGame_LoadSettings(void) {
     gSFRun.mode = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "Mode", SFGAME_STORY), 0, SFGAME_MODE_COUNT - 1);
     // (the old setting "Difficulty" had the levels 1-7)
     gSFRun.difficulty = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "Level", SFDIFF_EASY), SFDIFF_EASY, SFDIFF_HARD);
+    gSFRun.bossPractice = (CVarGetInteger(CVAR_SFGAME_PREFIX "BossPractice", 0) != 0) && (gSFRun.mode == SFGAME_PRACTICE);
+    gSFRun.practiceBoss = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "PracticeBoss", 0), 0, ARRAY_COUNT(sPracticeBosses) - 1);
     gSFRun.practiceMission = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "PracticeMission", 0), 0,
                                    SFModGame_PracticeMissionCount() - 1);
     gSFRun.practiceLaser = CLAMP(CVarGetInteger(CVAR_SFGAME_PREFIX "PracticeLaser", 0), 0, 2);
@@ -1935,6 +2506,8 @@ static void SFModGame_SaveSettings(void) {
     CVarSetInteger(CVAR_SFGAME_PREFIX "Mode", gSFRun.mode);
     CVarSetInteger(CVAR_SFGAME_PREFIX "Level", gSFRun.difficulty);
     CVarSetInteger(CVAR_SFGAME_PREFIX "PracticeMission", gSFRun.practiceMission);
+    CVarSetInteger(CVAR_SFGAME_PREFIX "BossPractice", gSFRun.bossPractice ? 1 : 0);
+    CVarSetInteger(CVAR_SFGAME_PREFIX "PracticeBoss", gSFRun.practiceBoss);
     CVarSetInteger(CVAR_SFGAME_PREFIX "PracticeLaser", gSFRun.practiceLaser);
     CVarSetInteger(CVAR_SFGAME_PREFIX "PracticeBombs", gSFRun.practiceBombs);
     CVarSave();
@@ -1950,6 +2523,9 @@ static void SFModGame_Start(void) {
         Option_SFMod_StartMainGame();
     } else {
         Option_SFMod_StartLevel(SFModGame_FirstLevel());
+        if ((gSFRun.mode == SFGAME_PRACTICE) && gSFRun.bossPractice) {
+            gNextLevelPhase = SFModGame_Boss()->phase; // Andross: 0 Venom 1's, 1 the real one (Venom 2)
+        }
     }
 }
 
@@ -2017,10 +2593,11 @@ static void SFModGame_TextCentered(s32 y, f32 scale, const char* text) {
 
 void SFModGame_MenuDraw(void) {
     static const char* sLaserNames[] = { "SINGLE", "TWIN", "HYPER" };
-    static const char* sModeHelp[SFGAME_MODE_COUNT] = {
+    static const char* sModeHelp[SFGAME_MODE_COUNT + 1] = {
         "THE NORMAL GAME",
         "ALL PLANETS IN A RANDOM ORDER",
         "ANY MISSION - ENDLESS TRIES",
+        "ANY BOSS - RIGHT BEFORE IT - ENDLESS TRIES",
     };
     char text[48];
     s32 row;
@@ -2057,7 +2634,7 @@ void SFModGame_MenuDraw(void) {
         switch (row) {
             case GROW_MODE:
                 label = "MODE";
-                snprintf(text, sizeof(text), "%s", sModeNames[gSFRun.mode]);
+                snprintf(text, sizeof(text), "%s", gSFRun.bossPractice ? "BOSS PRACTICE" : sModeNames[gSFRun.mode]);
                 break;
             case GROW_DIFFICULTY:
                 label = "DIFFICULTY";
@@ -2068,6 +2645,11 @@ void SFModGame_MenuDraw(void) {
                 snprintf(text, sizeof(text), "%s", gSFRun.expert ? "ON" : "OFF");
                 break;
             case GROW_MISSION:
+                if (gSFRun.bossPractice) {
+                    label = "BOSS";
+                    snprintf(text, sizeof(text), "%s", SFModGame_Boss()->name);
+                    break;
+                }
                 label = "MISSION";
                 snprintf(text, sizeof(text), "%s", sPracticeMissions[gSFRun.practiceMission].name);
                 break;
@@ -2106,7 +2688,7 @@ void SFModGame_MenuDraw(void) {
     }
 
     SFModGame_TextColor(150, 150, 150);
-    SFModGame_TextCentered(y + 10, 0.85f, sModeHelp[gSFRun.mode]);
+    SFModGame_TextCentered(y + 10, 0.85f, sModeHelp[gSFRun.bossPractice ? 3 : gSFRun.mode]);
     if (gSFRun.difficulty == SFDIFF_EASY) {
         SFModGame_TextCentered(y + 22, 0.85f, "EASY IS THE ORIGINAL GAME");
     }
@@ -2120,9 +2702,19 @@ void SFModGame_MenuDraw(void) {
  *   SFMOD_TEST_GAME=<0 story, 1 gauntlet, 2 practice>   start a playthrough right after booting
  *   SFMOD_TEST_DIFFICULTY=<1 easy, 2 medium, 3 hard>  SFMOD_TEST_SEED=<n>  SFMOD_TEST_GAUNTLET_STAGE=<index>
  *   SFMOD_TEST_PRACTICE=<mission index>  SFMOD_TEST_PRACTICE_LASER=<0-2>  SFMOD_TEST_PRACTICE_BOMBS=<n>
+ *   SFMOD_TEST_EXPERT=1 expert mode  SFMOD_TEST_BOSS=<boss index> boss practice (with SFMOD_TEST_GAME=2)  SFMOD_TEST_WOLF_MET=<bit mask of levels where Star Wolf was met>
  *   story: SFMOD_TEST_LEVEL=<level id> is the first level (default Corneria), SFMOD_TEST_LEVEL_PHASE=<phase>
  *   (Andross, level 9: 1 is the real one)
  * ------------------------------------------------------------------------------------------------ */
+
+static bool sTestBooted = false;
+
+// the boot initialization clears expert mode after the test boot (it runs before that part)
+void SFModGame_AfterBootInit(void) {
+    if (sTestBooted) {
+        gExpertMode = gSFRun.expert;
+    }
+}
 
 static s32 SFModGame_EnvInt(const char* name, s32 def, s32 lo, s32 hi) {
     const char* v = getenv(name);
@@ -2140,13 +2732,16 @@ bool SFModGame_TestBoot(void) {
     gSFRun.mode = CLAMP(atoi(mode), 0, SFGAME_MODE_COUNT - 1);
     gSFRun.difficulty = SFModGame_EnvInt("SFMOD_TEST_DIFFICULTY", SFDIFF_EASY, SFDIFF_EASY, SFDIFF_HARD);
     gSFRun.practiceMission = SFModGame_EnvInt("SFMOD_TEST_PRACTICE", 0, 0, SFModGame_PracticeMissionCount() - 1);
+    gSFRun.bossPractice = (gSFRun.mode == SFGAME_PRACTICE) && (getenv("SFMOD_TEST_BOSS") != NULL);
+    gSFRun.practiceBoss = SFModGame_EnvInt("SFMOD_TEST_BOSS", 0, 0, ARRAY_COUNT(sPracticeBosses) - 1);
     gSFRun.practiceLaser = SFModGame_EnvInt("SFMOD_TEST_PRACTICE_LASER", 0, 0, 2);
     gSFRun.practiceBombs = SFModGame_EnvInt("SFMOD_TEST_PRACTICE_BOMBS", 3, 0, 9);
-    gSFRun.expert = false;
+    gSFRun.expert = SFModGame_EnvInt("SFMOD_TEST_EXPERT", 0, 0, 1);
     sSeedOverride = (u32) SFModGame_EnvInt("SFMOD_TEST_SEED", 0, 0, 0x7FFFFFFF);
     SFModGame_ClearResult();
     SFModGame_NewPlaythrough();
     sSeedOverride = 0;
+    gSFRun.wolfMetLevels = (u32) SFModGame_EnvInt("SFMOD_TEST_WOLF_MET", 0, 0, 0x7FFFFFFF);
     if (gSFRun.mode == SFGAME_GAUNTLET) {
         gSFRun.gauntletIndex = SFModGame_EnvInt("SFMOD_TEST_GAUNTLET_STAGE", 0, 0, gSFRun.gauntletCount - 1);
     }
@@ -2155,10 +2750,14 @@ bool SFModGame_TestBoot(void) {
     } else {
         level = SFModGame_FirstLevel();
     }
-    gExpertMode = false;
+    gExpertMode = gSFRun.expert;
+    sTestBooted = true;
     gClearPlayerInfo = true;
     gNextLevel = level;
     gNextLevelPhase = (gSFRun.mode == SFGAME_STORY) ? SFModGame_EnvInt("SFMOD_TEST_LEVEL_PHASE", 0, 0, 3) : 0;
+    if (gSFRun.bossPractice) {
+        gNextLevelPhase = SFModGame_Boss()->phase;
+    }
     gNextGameState = GSTATE_PLAY;
     gSavedObjectLoadIndex = 0;
     gSavedPathProgress = 0.0f;

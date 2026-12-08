@@ -502,6 +502,7 @@ void Game_Update(void) {
                 Audio_SetVolume(AUDIO_TYPE_VOICE, gVolumeSettings[AUDIO_TYPE_VOICE]);
                 Audio_SetVolume(AUDIO_TYPE_SFX, gVolumeSettings[AUDIO_TYPE_SFX]);
                 SFModVs_AfterBootInit(); // @mod: automated VS tests keep their stage (reset above)
+                SFModGame_AfterBootInit(); // @mod: automated tests keep expert mode (reset above)
                 break;
 
             case GSTATE_TITLE:
@@ -640,6 +641,7 @@ void Game_Update(void) {
                                    OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), SCREEN_HEIGHT, gFillScreenRed,
                                    gFillScreenGreen, gFillScreenBlue, gFillScreenAlpha);
         }
+        SFModGame_DrawOverFill(); // @mod: the choice after a death (on the black screen)
         Audio_dummy_80016A50();
 
         // @port: @event: Call GamePostUpdateEvent

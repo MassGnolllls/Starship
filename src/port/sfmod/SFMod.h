@@ -51,6 +51,7 @@ bool SFMod_FireButtonsSwapped(int32_t port);
 
 // Cutscene fast-forward, driven by the frame loop in Game.cpp
 bool SFMod_FastForwardActive(void);
+bool SFMod_RadioMuted(void);
 void SFMod_SetFastForwardFrame(bool inFastForwardFrame);
 bool SFMod_IsFastForwardFrame(void);
 

@@ -65,6 +65,7 @@ static void SFMod_SetFireButtonsSwapped(s32 port, bool swapped) {
  * --------------------------------------------------------------------------------------------- */
 
 static bool sFastForward = false;
+static bool sDebug = false;
 static bool sInFastForwardFrame = false;
 
 // Player states that are cutscenes. Level intros are not in here: they use the game's own
@@ -81,6 +82,45 @@ static bool SFMod_IsSkippablePlayerState(s32 state) {
     }
 }
 
+// The Star Wolf intro (Fortuna, Bolse, Venom 2; the event handler gActors[0] in state 3, Fox standing by). The
+// original ends it at once when START is pressed, with Star Wolf still in formation far away. The mod's skip runs it
+// to its end instead, so Star Wolf is spread out as if it had been watched. Their lines are kept: the radio is off
+// during the skip and their message timer (gStarWolfMsgTimer) stands still, the lines come afterwards.
+static bool sWolfIntroSkip = false;
+static s32 sWolfMsgTimerBefore = 0;
+
+static bool SFMod_InStarWolfIntro(void) {
+    if ((gGameState != GSTATE_PLAY) || (gPlayState != PLAY_UPDATE) || (gPlayer == NULL) ||
+        (gLevelMode != LEVELMODE_ALL_RANGE)) {
+        return false;
+    }
+    if ((gCurrentLevel != LEVEL_FORTUNA) && (gCurrentLevel != LEVEL_BOLSE) && (gCurrentLevel != LEVEL_VENOM_2)) {
+        return false;
+    }
+    return (gPlayer[0].state == PLAYERSTATE_STANDBY) && (gActors[0].obj.status == OBJ_ACTIVE) &&
+           (gActors[0].state == 3);
+}
+
+bool SFMod_RadioMuted(void) {
+    return sWolfIntroSkip && sInFastForwardFrame;
+}
+
+static void SFMod_StopSkip(void) {
+    if (sWolfIntroSkip && sDebug) {
+        s32 i;
+
+        printf("[SFMod] frame %d: Star Wolf intro skipped, message timer %d, event timer %d\n", gGameFrameCount,
+               gStarWolfMsgTimer, gAllRangeEventTimer);
+        for (i = 4; i < 8; i++) {
+            printf("[SFMod]   %d: state %d pos %.0f %.0f %.0f\n", i, gActors[i].state, gActors[i].obj.pos.x,
+                   gActors[i].obj.pos.y, gActors[i].obj.pos.z);
+        }
+        fflush(stdout);
+    }
+    sFastForward = false;
+    sWolfIntroSkip = false;
+}
+
 // Can a skip be started right now by pressing START?
 static bool SFMod_CanStartSkip(void) {
     if (!SFMod_SkipCutscenesEnabled() || gVersusMode) {
@@ -92,7 +132,7 @@ static bool SFMod_CanStartSkip(void) {
             if ((gPlayState != PLAY_UPDATE) || (gPlayer == NULL)) {
                 return false;
             }
-            return SFMod_IsSkippablePlayerState(gPlayer[0].state);
+            return SFMod_IsSkippablePlayerState(gPlayer[0].state) || SFMod_InStarWolfIntro();
 
         case GSTATE_MAP:
             // the path to the next planet after a level, or zooming into a planet before its briefing
@@ -118,7 +158,8 @@ static bool SFMod_SkipShouldContinue(void) {
             if ((gPlayState != PLAY_UPDATE) || (gPlayer == NULL)) {
                 return true; // level is (re)loading
             }
-            return SFMod_IsSkippablePlayerState(gPlayer[0].state) || (gPlayer[0].state == PLAYERSTATE_NEXT);
+            return SFMod_IsSkippablePlayerState(gPlayer[0].state) || (gPlayer[0].state == PLAYERSTATE_NEXT) ||
+                   SFMod_InStarWolfIntro();
 
         case GSTATE_MAP:
             // keep going while the map is setting up, drawing the path to the next planet, zooming into a
@@ -145,12 +186,19 @@ bool SFMod_FastForwardActive(void) {
         return false;
     }
     if (!SFMod_SkipShouldContinue()) {
-        sFastForward = false;
+        SFMod_StopSkip();
     }
     return sFastForward;
 }
 
 void SFMod_SetFastForwardFrame(bool inFastForwardFrame) {
+    if (sWolfIntroSkip) {
+        if (inFastForwardFrame) {
+            sWolfMsgTimerBefore = gStarWolfMsgTimer;
+        } else if (gStarWolfMsgTimer == sWolfMsgTimerBefore - 1) {
+            gStarWolfMsgTimer = sWolfMsgTimerBefore; // only counted down: it stands still
+        }
+    }
     sInFastForwardFrame = inFastForwardFrame;
 }
 
@@ -264,12 +312,13 @@ static void SFMod_ProcessFireButtons(s32 port, u32 rawHold, u32 rawPress) {
 /* ---------------------------------------------------------------------------------------------
  * Auto tilt (L button, and the "turbo fire + auto tilt" / "brake + auto tilt" inputs)
  *
- * While an auto tilt input is held, the Arwing tilts toward the side it is steered to, exactly as
- * if Z (left) or R (right) were held: tilted, it turns tighter. Without steering it stays level,
+ * While an auto tilt input is held, the Arwing (and the Landmaster) tilts toward the side it is steered to, exactly
+ * as if Z (left) or R (right) were held: tilted, it turns tighter. Without steering it stays level,
  * and without the inputs everything is as usual. The game only sees held Z / R buttons; the first
  * frame of a tilt also gets a single "press" for the game's tilt sound, which is then taken back
  * from the barrel roll check so it never counts as the first tap of a barrel roll. Pressing an
- * auto tilt input twice quickly does a barrel roll (to the side steered to), like Z or R twice.
+ * auto tilt input twice quickly does a barrel roll (to the side steered to), like Z or R twice (the Landmaster rolls
+ * like that when it is tilted to that side, i.e. while the side is held).
  * Real Z / R presses always win.
  * --------------------------------------------------------------------------------------------- */
 
@@ -340,8 +389,9 @@ static void SFMod_ProcessAutoTilt(s32 port, u32 rawHold, u32 rawPress) {
         sAutoTiltTapFrame[port] = roll ? -1000 : gGameFrameCount; // a third press starts over
     }
 
-    if ((player == NULL) || (player->form != FORM_ARWING) || !held || (rawHold & (Z_TRIG | R_TRIG))) {
-        // not flying an Arwing, no auto tilt input held, or tilting by hand
+    if ((player == NULL) || ((player->form != FORM_ARWING) && (player->form != FORM_LANDMASTER)) || !held ||
+        (rawHold & (Z_TRIG | R_TRIG))) {
+        // not in an Arwing or the Landmaster, no auto tilt input held, or tilting by hand
         sAutoTiltSide[port] = 0;
         return;
     }
@@ -408,10 +458,16 @@ void SFMod_ProcessInput(void) {
     }
 
     if (sFastForward && !SFMod_SkipShouldContinue()) {
-        sFastForward = false;
+        SFMod_StopSkip();
+    }
+    if (sFastForward) {
+        // after the skipped frames a START that is still held looks like a new press: it must not end the cutscene
+        // the original way or pause the game
+        gControllerPress[gMainController].button &= ~START_BUTTON;
     }
     if (!sFastForward && (gControllerPress[gMainController].button & START_BUTTON) && SFMod_CanStartSkip()) {
         sFastForward = true;
+        sWolfIntroSkip = SFMod_InStarWolfIntro();
         // the START press only starts the skip, it must not pause or confirm anything
         gControllerPress[gMainController].button &= ~START_BUTTON;
     }
@@ -477,7 +533,6 @@ static void SFMod_OnHudDrawPost(IEvent* event) {
 
 static void SFMod_TestUpdate(void);
 
-static bool sDebug = false;
 static s32 sDebugShots = 0;
 static s32 sDebugRolls = 0;
 static s32 sDebugFrames = 0;

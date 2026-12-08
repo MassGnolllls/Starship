@@ -281,7 +281,7 @@ Scenery gScenery[50];
 Sprite gSprites[40];
 Actor gActors[60];
 Boss gBosses[4];
-Effect gEffects[100];
+Effect gEffects[200]; // @mod: 100 in the original (difficulty: Hard fires many more bullets)
 Item gItems[20];
 PlayerShot gPlayerShots[PLAYERSHOT_COUNT];
 TexturedLine gTexturedLines[100];

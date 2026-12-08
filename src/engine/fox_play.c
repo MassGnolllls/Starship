@@ -2655,6 +2655,7 @@ void Play_InitLevel(void) {
             break;
     }
     SFModGame_LevelAudioSetup(); // @mod: levels started by the mod (mission practice, gauntlet, red route)
+    SFModGame_OnInitLevel();     // @mod
 
     gUseDynaFloor = 0;
 
@@ -4722,6 +4723,7 @@ void Player_Setup(Player* playerx) {
     }
 
     SFModBoss_TestCheckpoint(); // @mod: tests only (SFMOD_TEST_JUMP_OBJ)
+    SFModGame_BossPracticeJump(); // @mod: boss practice
     gMissedZoSearchlight = gSavedZoSearchlightStatus;
     gObjectLoadIndex = gSavedObjectLoadIndex;
     gGroundSurface = gSavedGroundSurface;
@@ -6133,6 +6135,9 @@ void Player_Update(Player* player) {
                 }
 
                 if (gFillScreenAlpha == 255) {
+                    if (SFModGame_DeathChoiceWait()) { // @mod: how to go on from the checkpoint after a death
+                        break;
+                    }
                     Play_ClearObjectData();
                     gPathProgress = gPlayer[0].zPath = 0.0f;
                     gPlayerGlareAlphas[0] = 0;

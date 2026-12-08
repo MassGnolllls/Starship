@@ -1053,7 +1053,7 @@ void HUD_TeammateStatus_Draw(void) {
 
         Lib_TextureRect_RGBA16(&gMasterDisp, sPortraitTex[j + 1], 44, 44, x[j][0], y[j][0], 1.0f, 1.0f);
 
-        HUD_TeamShields_Draw(x[j][2], y[j][2], shield);
+        HUD_TeamShields_Draw(x[j][2], y[j][2], SFModGame_TeamShieldBar(shield)); // @mod: extended shields
     }
 }
 
@@ -2234,6 +2234,27 @@ s32 HUD_RadarMarks_Update(void) {
         Matrix_Pop(&gGfxMatrix);
 
         gRadarMarks[i].enabled = false;
+    }
+
+    // @mod: Sector Z: blinking red missiles where the next missiles will come from
+    if (!gVersusMode && (gCurrentLevel == LEVEL_SECTOR_Z)) {
+        Vec3f warnPos[6];
+        f32 warnYaw[6];
+        s32 n = SFModBoss_SzRadarWarnings(warnPos, warnYaw, temp2);
+
+        for (i = 0; i < n; i++) {
+            Matrix_Push(&gGfxMatrix);
+            FrameInterpolation_RecordOpenChild(&warnPos[0], i + 1000);
+            Matrix_Translate(gGfxMatrix, warnPos[i].x * 0.008f, -warnPos[i].z * 0.008f, 0.0f, MTXF_APPLY);
+            Matrix_RotateZ(gGfxMatrix, M_DTOR * warnYaw[i], MTXF_APPLY);
+            Matrix_Scale(gGfxMatrix, scale * 30.0f, scale * 30.0f, 1.0f, MTXF_APPLY);
+            Matrix_SetGfxMtx(&gMasterDisp);
+            RCP_SetupDL(&gMasterDisp, SETUPDL_1);
+            gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 32, 32, 255);
+            gSPDisplayList(gMasterDisp++, aSzMissileRadarMarkDL);
+            FrameInterpolation_RecordCloseChild();
+            Matrix_Pop(&gGfxMatrix);
+        }
     }
 
     Matrix_Pop(&gGfxMatrix);

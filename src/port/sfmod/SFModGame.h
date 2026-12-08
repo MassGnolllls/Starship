@@ -56,6 +56,11 @@ typedef struct SFRunState {
     int32_t gauntletIndex;
     // Venom via Area 6: Venom 1, then Star Wolf, then the real Andross
     bool redRoute;
+    // levels in which Star Wolf was met in this playthrough (bit = level id): their lines depend on it
+    uint32_t wolfMetLevels;
+    // boss practice (mode SFGAME_PRACTICE): start right before a boss
+    bool bossPractice;
+    int32_t practiceBoss;
 } SFRunState;
 
 extern SFRunState gSFRun;
@@ -87,6 +92,7 @@ void SFModGame_PauseUpdate(void);
 void SFModGame_DrawHud(void);
 // automated testing: SFMOD_TEST_GAME=<mode> (see SFModGame.c)
 bool SFModGame_TestBoot(void);
+void SFModGame_AfterBootInit(void);
 
 // difficulty effects
 uint16_t SFModGame_ScaleBossDamage(uint16_t damage);
@@ -125,6 +131,26 @@ void SFModGame_TeamBossHold(void* actor);
 // all-range dogfights: the team and Star Wolf pick whom to fight (Medium and Hard)
 void SFModGame_StoryTargets(void* actor);
 bool SFModGame_OncePerSomersault(void);
+void SFModGame_ManeuverCooldown(void* actor);
+// Star Wolf shows up in this level (count the encounter)
+void SFModGame_OnStarWolfMet(void);
+// Medium/Hard: a power-up that heals Fox heals every teammate who still flies by as much (the three gold rings
+// extend their shields too: their most is Fox's)
+void SFModGame_HealTeam(int32_t amount);
+// a teammate's shields for the 0-255 gauge (extended shields: the part of their most)
+int32_t SFModGame_TeamShieldBar(int32_t shields);
+// a level (re)starts
+void SFModGame_OnInitLevel(void);
+// boss practice: a level on rails starts right before its boss (Player_Setup, before the path is set)
+void SFModGame_BossPracticeJump(void);
+// after a death (story, gauntlet), once the screen is black: true while the player chooses how to go on
+bool SFModGame_DeathChoiceWait(void);
+// drawn over the black screen
+void SFModGame_DrawOverFill(void);
+// the line of an intro (who: 0-3 Wolf, Leon, Pigma, Andrew, 4 Fox's answer) for this encounter: the first one in a
+// playthrough has Fortuna's lines, the later ones Bolse's (Venom 2 keeps its own); original: the level's line
+uint16_t* SFModGame_WolfIntroLine(int32_t who, uint16_t* original);
+bool SFModGame_StarWolfCrash(void* actor);
 // damage the team takes (Medium and Hard: less, like better pilots)
 int32_t SFModGame_ScaleTeamDamage(int32_t damage);
 // new AI for a chasing all-range actor: true when it flies this actor (fire 0/1, move SFAIActorMove)

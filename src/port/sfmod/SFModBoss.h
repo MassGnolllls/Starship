@@ -26,7 +26,6 @@ bool SFModBoss_IsToughFighter(void* actor);
 // the mod's all-range fighters: one of them?, model (true: drawn), radar mark, twin lasers
 bool SFModBoss_IsFighter(void* actor);
 bool SFModBoss_DrawFighter(void* actor);
-int32_t SFModBoss_RadarType(void* actor, int32_t type);
 bool SFModBoss_FighterHasTwinLaser(void* actor);
 // a fight where the mod's fighters may shoot although no all-range event handler runs it (Corneria's Granga)
 bool SFModBoss_FightOn(void);
@@ -54,6 +53,9 @@ bool SFModBoss_TeamAttacksBoss(void);
 
 // Solar
 void SFModBoss_VulkainCooldown(void* boss);
+void SFModBoss_VulkainTurn(void* boss, float yaw);
+// Sector Z: radar warnings where the next missiles come from (up to 6 points)
+int32_t SFModBoss_SzRadarWarnings(void* pos, float* yaw, float range);
 void SFModBoss_VulkainFireArcs(float x, float z);
 
 // Macbeth (the boss is OBJ_ACTOR_207; its spears are OBJ_ACTOR_MA_SPEAR)

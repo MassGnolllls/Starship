@@ -1684,6 +1684,7 @@ void Solar_801A2C98(SoVulkain* this) {
         }
     } else {
         Math_SmoothStepToAngle(&this->obj.rot.y, 0.0f, 1.0f, 1.5f, 1.0f);
+        SFModBoss_VulkainTurn(this, 0.0f); // @mod: Medium/Hard - turns as much faster as he attacks sooner
 
         if (this->swork[SO_SWK_11] == 80) {
             Solar_801A0CEC(&gActors[9], this->obj.pos.x, this->obj.pos.z + 1000.0f, 20.0f, 1);

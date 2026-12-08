@@ -16,7 +16,7 @@
  *
  * Fighters: all-range enemy fighters the mod adds (Corneria's Granga fight, Sector Z, Bolse, Venom 2). They are
  * ordinary OBJ_ACTOR_ALLRANGE actors (aiType = their slot, like the levels' own enemies) marked in iwork[23];
- * the dogfight AI flies them. Tough fighters have Star Wolf's stats and a black plane on the radar.
+ * the dogfight AI flies them. Tough fighters have Star Wolf's stats (on the radar they look like other enemies).
  */
 
 // fox_co.c
@@ -77,7 +77,7 @@ typedef enum {
     SFFIGHTER_SMALL,   // Corneria (Medium): small ships
     SFFIGHTER_STRONG,  // Corneria (Hard): stronger ships
     SFFIGHTER_REGULAR, // Venom 2: the regular enemies of the Star Wolf fight
-    SFFIGHTER_TOUGH,   // Sector Z, Bolse, Venom 2 (Hard): Star Wolf's stats, black plane on the radar
+    SFFIGHTER_TOUGH,   // Bolse, Venom 2 (Hard): Star Wolf's stats
     SFFIGHTER_TURRET,  // Sector Y: stationary cannons from the boss' ship
 } SFFighterKind;
 
@@ -97,7 +97,7 @@ static s32 SFModBoss_CountFighters(s32 kind) {
             n++;
         }
     }
-    return n;
+    return ((gGameFrameCount % 20) < 12) ? n : 0; // blinking
 }
 
 // A fighter of the mod: chases target (AI360_FOX or an actor, -1: flies around) from (x, y, z), heading yRot
@@ -202,11 +202,6 @@ bool SFModBoss_DrawFighter(void* actorPtr) {
         default:
             return false;
     }
-}
-
-int32_t SFModBoss_RadarType(void* actorPtr, int32_t type) {
-    // the tough fighters: a black plane like Star Wolf's
-    return SFModBoss_IsToughFighter(actorPtr) ? AI360_WOLF : type;
 }
 
 bool SFModBoss_FighterHasTwinLaser(void* actorPtr) {
@@ -846,7 +841,8 @@ bool SFModBoss_TeamAttacksBoss(void) {
 
 /* ------------------------------------------------------------------------------------------------
  * Solar: Vulkain
- *  attack cooldown -50% (Hard -80%): after resurfacing he waits less before the next attack
+ *  attack cooldown -50% (Hard -80%): after resurfacing he waits less before the next attack; where he turns to Fox
+ *  after resurfacing he turns as much faster, and the shorter wait never starts his attack before he faces Fox
  *  the arm attack with the bouncing fire (a fire arc out of the lava, gActors[6]) makes 2 arcs: the usual one
  *  and one aimed at Fox; Hard 4: the usual one, one aimed at Fox, two more towards Fox with a wider spread
  * ------------------------------------------------------------------------------------------------ */
@@ -865,6 +861,16 @@ void SFModBoss_VulkainCooldown(void* bossPtr) {
     if (!SFModBoss_On() || (b->state != 1)) {
         return;
     }
+    if (b->swork[0] == 2) {
+        f32 off = fmodf(b->obj.rot.y, 360.0f);
+
+        if (off < 0.0f) {
+            off += 360.0f;
+        }
+        if (MIN(off, 360.0f - off) > 15.0f) {
+            return; // the dive to the front: not facing Fox (yaw 0) yet, the original pace
+        }
+    }
     extra = SFModGame_Hard() ? 4 : 1;
     while ((extra-- > 0) && (b->swork[11] > 0)) {
         for (k = 0; k < ARRAY_COUNT(sKeys); k++) {
@@ -873,6 +879,22 @@ void SFModBoss_VulkainCooldown(void* bossPtr) {
             }
         }
         b->swork[11]--;
+    }
+}
+
+void SFModBoss_VulkainTurn(void* bossPtr, float yaw) {
+    Boss* b = (Boss*) bossPtr;
+    s32 extra;
+
+    if (!SFModBoss_On()) {
+        return;
+    }
+    for (extra = SFModGame_Hard() ? 4 : 1; extra > 0; extra--) {
+        Math_SmoothStepToAngle(&b->obj.rot.y, yaw, 1.0f, 1.5f, 1.0f);
+    }
+    if (sBossDebug && (b->swork[11] == 150)) {
+        printf("[SFBoss] Solar: dive attack starts facing %.0f\n", b->obj.rot.y);
+        fflush(stdout);
     }
 }
 
@@ -1640,7 +1662,7 @@ static void SFModBoss_Venom1Update(void) {
 /* ------------------------------------------------------------------------------------------------
  * Venom 2: the fight against Star Wolf (before Andross)
  *  regular enemy fighters (AI level 7, like all regular all-range enemies) attack Fox and the team; each one
- *  comes back 30 s after it is shot down. Hard: also 4 tough fighters (Star Wolf's stats, black on the radar)
+ *  comes back 30 s after it is shot down. Hard: also 4 tough fighters (Star Wolf's stats)
  *  come with Star Wolf; they don't come back, and they needn't be shot down to go on to Andross
  * ------------------------------------------------------------------------------------------------ */
 
@@ -1730,7 +1752,7 @@ static void SFModBoss_Venom2Update(void) {
  *  Katina: Hard the mothership sends out two enemies from each open hatch
  *  Sector Z: every missile comes from a random side (turned around the Great Fox; the level's checks of how close
  *  a missile is go along its way in). Hard: Star Wolf comes with the first missile, with their lines from Fortuna
- *  Bolse: Hard every 2 minutes a tough fighter (Star Wolf's stats, black on the radar) comes and guards the base:
+ *  Bolse: Hard every 2 minutes a tough fighter (Star Wolf's stats) comes and guards the base:
  *  it circles it and goes for whoever comes close to it (Star Wolf always comes, SFModGame_StarWolfAlways)
  * ------------------------------------------------------------------------------------------------ */
 
@@ -1755,6 +1777,45 @@ static bool sSzRobLater;   // ROB's lines after the first missile's scene come l
 static s32 sBoGuardTimer;
 static s32 sBoPrevState = -1;
 
+/* Sector Z: the missiles come in three waves (event timer 2000: the center one, 4000: left and center, 6000: right,
+ * left and center), from (0 / -2000 / 2000, 0, 35000). Medium/Hard turn each one around the Great Fox by a random
+ * angle; the angles are chosen at the start of the mission, so the radar can warn where the next missiles will come
+ * from (every difficulty): 10 s before they come, and until they get into the radar's range (they start out of it). */
+#define SF_SZ_WAVES 3
+#define SF_SZ_WARN_FRAMES 300
+static const s16 sSzWaveTime[SF_SZ_WAVES] = { 2000, 4000, 6000 };
+static const u8 sSzWaveSlots[SF_SZ_WAVES] = { 1, 3, 7 }; // bit k: actor 10 + k (center, left, right)
+static const Vec3f sSzStart[SF_SZ_MISSILES] = { { 0.0f, 0.0f, 35000.0f },
+                                                 { -2000.0f, 0.0f, 35000.0f },
+                                                 { 2000.0f, 0.0f, 35000.0f } };
+static f32 sSzPlanned[SF_SZ_WAVES][SF_SZ_MISSILES]; // the angle of each wave's missiles
+static bool sSzPlannedOk = false;
+static s32 sSzPlanTimer = 0;
+
+static void SFModBoss_SzPlan(void) {
+    s32 w;
+    s32 k;
+
+    if (sSzPlannedOk && (gAllRangeEventTimer >= sSzPlanTimer)) {
+        sSzPlanTimer = gAllRangeEventTimer;
+        return;
+    }
+    // a new mission (or the event timer went back: a restart)
+    for (w = 0; w < SF_SZ_WAVES; w++) {
+        for (k = 0; k < SF_SZ_MISSILES; k++) {
+            sSzPlanned[w][k] = SFModBoss_On() ? SFModBoss_RandF() * 360.0f : 0.0f;
+        }
+    }
+    sSzPlannedOk = true;
+    sSzPlanTimer = gAllRangeEventTimer;
+}
+
+static void SFModBoss_TurnAround(Vec3f* pos, Vec3f* c, f32 cs, f32 sn);
+
+static s32 SFModBoss_SzWave(void) {
+    return (gAllRangeEventTimer >= sSzWaveTime[2]) ? 2 : (gAllRangeEventTimer >= sSzWaveTime[1]) ? 1 : 0;
+}
+
 // the first actor slot the mod's fighters may take (the levels' own enemies and objects have fixed slots)
 static s32 SFModBoss_FighterFirstSlot(void) {
     switch (gCurrentLevel) {
@@ -1765,6 +1826,72 @@ static s32 SFModBoss_FighterFirstSlot(void) {
         default:
             return AI360_ENEMY;
     }
+}
+
+// the radar's warnings (HUD_RadarMarks_Update): where the next missiles come from, on the edge of the radar's range
+// (range: the half size of the area it shows) when they are out of it; yaw: the radar mark's rotation
+int32_t SFModBoss_SzRadarWarnings(void* posOut, float* yawOut, float range) {
+    Vec3f* out = (Vec3f*) posOut;
+    Vec3f* gf = &gBosses[0].obj.pos;
+    f32 lim = range + 400.0f; // the radar draws what is closer than range + 1000
+    s32 n = 0;
+    s32 w;
+    s32 k;
+
+    if ((gCurrentLevel != LEVEL_SECTOR_Z) || (gLevelMode != LEVELMODE_ALL_RANGE) || gVersusMode ||
+        (gPlayer[0].state == PLAYERSTATE_LEVEL_COMPLETE) || (gActors[0].obj.status != OBJ_ACTIVE)) {
+        return 0;
+    }
+    SFModBoss_SzPlan();
+    for (w = 0; w < SF_SZ_WAVES; w++) {
+        s32 t = gAllRangeEventTimer - sSzWaveTime[w];
+
+        if ((t < -SF_SZ_WARN_FRAMES) || ((w < SF_SZ_WAVES - 1) && (gAllRangeEventTimer >= sSzWaveTime[w + 1]))) {
+            continue;
+        }
+        for (k = 0; k < SF_SZ_MISSILES; k++) {
+            Actor* m = &gActors[SF_SZ_MISSILE_FIRST + k];
+            Vec3f p;
+            f32 dx;
+            f32 dz;
+            f32 s = 1.0f;
+
+            if (!(sSzWaveSlots[w] & (1 << k))) {
+                continue;
+            }
+            if (t >= 0) {
+                // it came: only while the radar doesn't show it yet
+                if ((m->obj.status == OBJ_FREE) || (m->obj.id != OBJ_ACTOR_ALLRANGE) || (m->aiType != AI360_MISSILE) ||
+                    ((fabsf(m->obj.pos.x) < range + 1000.0f) && (fabsf(m->obj.pos.z) < range + 1000.0f))) {
+                    continue;
+                }
+                p = m->obj.pos;
+            } else {
+                p = sSzStart[k];
+                SFModBoss_TurnAround(&p, gf, cosf(sSzPlanned[w][k] * M_DTOR), sinf(sSzPlanned[w][k] * M_DTOR));
+            }
+            // onto the edge, on its way to the Great Fox
+            dx = p.x - gf->x;
+            dz = p.z - gf->z;
+            if (fabsf(gf->x + dx) > lim) {
+                s = MIN(s, (((dx > 0.0f) ? lim : -lim) - gf->x) / dx);
+            }
+            if (fabsf(gf->z + dz) > lim) {
+                s = MIN(s, (((dz > 0.0f) ? lim : -lim) - gf->z) / dz);
+            }
+            out[n].x = gf->x + dx * s;
+            out[n].y = p.y;
+            out[n].z = gf->z + dz * s;
+            yawOut[n] = Math_RadToDeg(Math_Atan2F(-dx, -dz)) + 180.0f;
+            if (sBossDebug && (t == -SF_SZ_WARN_FRAMES + 1)) {
+                printf("[SFBoss] frame %d: Sector Z: radar warning wave %d missile %d at %.0f %.0f (from %.0f %.0f)\n",
+                       gGameFrameCount, w, k, out[n].x, out[n].z, p.x, p.z);
+                fflush(stdout);
+            }
+            n++;
+        }
+    }
+    return n;
 }
 
 void SFModBoss_TwinEnemy(void* actorPtr, int32_t cap) {
@@ -2018,23 +2145,24 @@ static void SFModBoss_SzStarWolf(void) {
     switch (sSzWolfTimer++) {
         case 20:
             if (gStarWolfTeamAlive[0] != 0) {
-                Radio_PlayMessage(gMsg_ID_9250, RCID_WOLF); // Can't let you do that, Star Fox!
+                Radio_PlayMessage(SFModGame_WolfIntroLine(0, gMsg_ID_9250), RCID_WOLF); // lines by encounter
             }
             break;
         case 120:
             if (gStarWolfTeamAlive[1] != 0) {
-                Radio_PlayMessage(gMsg_ID_9260, RCID_LEON); // Andross has ordered us to take you down.
+                Radio_PlayMessage(SFModGame_WolfIntroLine(1, gMsg_ID_9260), RCID_LEON);
             }
             break;
         case 220:
             if (gStarWolfTeamAlive[2] != 0) {
-                // Peppy! Long time no see! / We're gettin' paid a lot of cash for this.
-                Radio_PlayMessage((gTeamShields[TEAM_ID_PEPPY] > 0) ? gMsg_ID_9275 : gMsg_ID_9270, RCID_PIGMA);
+                Radio_PlayMessage(
+                    SFModGame_WolfIntroLine(2, (gTeamShields[TEAM_ID_PEPPY] > 0) ? gMsg_ID_9275 : gMsg_ID_9270),
+                    RCID_PIGMA);
             }
             break;
         case 340:
             if (gStarWolfTeamAlive[3] != 0) {
-                Radio_PlayMessage(gMsg_ID_9280, RCID_ANDREW); // Andross' enemy is my enemy.
+                Radio_PlayMessage(SFModGame_WolfIntroLine(3, gMsg_ID_9280), RCID_ANDREW);
             }
             break;
         default:
@@ -2088,11 +2216,12 @@ static void SFModBoss_SectorZUpdate(void) {
             sSzMissileTime[k2] = (s32) m->iwork[9];
             continue;
         }
-        // a new missile: from a random side, the same distance away
+        // a new missile: from a random side (chosen at the start, the radar warned of it), the same distance away
         m->iwork[22] = SF_SIDE_DONE;
         sSzMissileTime[i - SF_SZ_MISSILE_FIRST] = (s32) m->iwork[9];
         before = m->obj.pos;
-        angle = SFModBoss_RandF() * 360.0f;
+        SFModBoss_SzPlan();
+        angle = sSzPlanned[SFModBoss_SzWave()][i - SF_SZ_MISSILE_FIRST];
         sSzMissileAngle[i - SF_SZ_MISSILE_FIRST] = angle;
         cs = cosf(angle * M_DTOR);
         sn = sinf(angle * M_DTOR);

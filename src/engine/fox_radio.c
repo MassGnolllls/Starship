@@ -6,6 +6,7 @@
 
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "port/sfmod/SFMod.h"
 #include "port/sfmod/SFModVs.h"
 #include "port/sfmod/SFModGame.h"
 #include "assets/ast_allies.h"
@@ -61,6 +62,10 @@ void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
     TeamId teamId;
     s32 pad;
     s32 priority;
+
+    if (SFMod_RadioMuted()) { // @mod: skipping the Star Wolf intro (its lines come afterwards)
+        return;
+    }
     msg = SEGMENTED_TO_VIRTUAL(msg);
 
     switch (msg[0]) {
@@ -768,9 +773,10 @@ void Radio_Draw(void) {
             if (((gCurrentRadioPortrait != RCID_STATIC) && (gCurrentRadioPortrait != RCID_STATIC + 1)) &&
                 (gCurrentRadioPortrait != RCID_1000)) {
                 if (CVarGetInteger("gRadioCommBox.expand", 0) == 1) {
-                    HUD_TeamShields_Draw(OTRGetRectDimensionFromLeftEdgeOverride(22.0f), 165.0f, gTeamShields[idx]);
+                    HUD_TeamShields_Draw(OTRGetRectDimensionFromLeftEdgeOverride(22.0f), 165.0f,
+                                         SFModGame_TeamShieldBar(gTeamShields[idx])); // @mod: extended shields
                 } else {
-                    HUD_TeamShields_Draw(22.0f, 165.0f, gTeamShields[idx]);
+                    HUD_TeamShields_Draw(22.0f, 165.0f, SFModGame_TeamShieldBar(gTeamShields[idx])); // @mod
                 }
             }
         }

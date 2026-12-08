@@ -426,33 +426,33 @@ void Bolse_UpdateEventHandler(ActorEvent* this) {
         switch (gStarWolfMsgTimer) {
             case 860:
                 if (gStarWolfTeamAlive[0] != 0) {
-                    Radio_PlayMessage(gMsg_ID_11100, RCID_WOLF);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(0, gMsg_ID_11100), RCID_WOLF); // @mod: by encounter
                 }
                 break;
 
             case 760:
                 if (gStarWolfTeamAlive[1] != 0) {
-                    Radio_PlayMessage(gMsg_ID_11110, RCID_LEON);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(1, gMsg_ID_11110), RCID_LEON); // @mod: by encounter
                 }
                 break;
 
             case 670:
                 if (gStarWolfTeamAlive[2] != 0) {
-                    Radio_PlayMessage(gMsg_ID_11120, RCID_PIGMA);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(2, gMsg_ID_11120), RCID_PIGMA); // @mod: by encounter
                 }
                 break;
             // @recomp: Fix voice line being cut out
             case 540: // Original value: 550
                 if (gStarWolfTeamAlive[3] != 0) {
-                    Radio_PlayMessage(gMsg_ID_11130, RCID_ANDREW);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(3, gMsg_ID_11130), RCID_ANDREW); // @mod: by encounter
                 }
                 break;
 
             case 390:
                 if (gLeveLClearStatus[LEVEL_FORTUNA] == 0) {
-                    Radio_PlayMessage(gMsg_ID_9285, RCID_FOX);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(4, gMsg_ID_9285), RCID_FOX); // @mod: by encounter
                 } else {
-                    Radio_PlayMessage(gMsg_ID_11241, RCID_FOX);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(4, gMsg_ID_11241), RCID_FOX); // @mod: by encounter
                 }
                 break;
         }

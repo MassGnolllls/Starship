@@ -7,6 +7,7 @@
 #include "global.h"
 #include "assets/ast_fortuna.h"
 #include "port/sfmod/SFModBoss.h"
+#include "port/sfmod/SFModGame.h" // @mod
 
 // Spawns up to 10 enemies from the center base.
 void Fortuna_SpawnEnemies(ActorEvent* this) {
@@ -433,34 +434,34 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
         switch (gStarWolfMsgTimer) {
             case 860:
                 if (gStarWolfTeamAlive[0] != 0) {
-                    Radio_PlayMessage(gMsg_ID_9250, RCID_WOLF);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(0, gMsg_ID_9250), RCID_WOLF); // @mod: by encounter
                 }
                 break;
 
             case 760:
                 if (gStarWolfTeamAlive[1] != 0) {
-                    Radio_PlayMessage(gMsg_ID_9260, RCID_LEON);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(1, gMsg_ID_9260), RCID_LEON); // @mod: by encounter
                 }
                 break;
 
             case 660:
                 if (gStarWolfTeamAlive[2] != 0) {
                     if (gTeamShields[TEAM_ID_PEPPY] > 0) {
-                        Radio_PlayMessage(gMsg_ID_9275, RCID_PIGMA);
+                        Radio_PlayMessage(SFModGame_WolfIntroLine(2, gMsg_ID_9275), RCID_PIGMA); // @mod: by encounter
                     } else {
-                        Radio_PlayMessage(gMsg_ID_9270, RCID_PIGMA);
+                        Radio_PlayMessage(SFModGame_WolfIntroLine(2, gMsg_ID_9270), RCID_PIGMA); // @mod: by encounter
                     }
                 }
                 break;
 
             case 540:
                 if (gStarWolfTeamAlive[3] != 0) {
-                    Radio_PlayMessage(gMsg_ID_9280, RCID_ANDREW);
+                    Radio_PlayMessage(SFModGame_WolfIntroLine(3, gMsg_ID_9280), RCID_ANDREW); // @mod: by encounter
                 }
                 break;
 
             case 380:
-                Radio_PlayMessage(gMsg_ID_9285, RCID_FOX);
+                Radio_PlayMessage(SFModGame_WolfIntroLine(4, gMsg_ID_9285), RCID_FOX); // @mod: by encounter
                 break;
 
             case 240:

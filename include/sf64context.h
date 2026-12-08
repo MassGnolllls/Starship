@@ -233,7 +233,7 @@ extern Scenery gScenery[50];
 extern Sprite gSprites[40];
 extern Actor gActors[60];
 extern Boss gBosses[4];
-extern Effect gEffects[100];
+extern Effect gEffects[200]; // @mod: 100 in the original
 extern Item gItems[20];
 extern PlayerShot gPlayerShots[PLAYERSHOT_COUNT];
 extern TexturedLine gTexturedLines[100];

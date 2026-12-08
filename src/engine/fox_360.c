@@ -444,6 +444,8 @@ void ActorAllRange_SpawnStarWolf(void) {
     ActorAllRange* actor;
     s32 i;
 
+    SFModGame_OnStarWolfMet(); // @mod: their lines depend on how often they were met
+
     for (i = 0, actor = &gActors[4]; i < ARRAY_COUNT(sStarWolfSpawnPos); i++, actor++) {
         if (gStarWolfTeamAlive[i] != 0) {
             Actor_Initialize(actor);
@@ -1338,6 +1340,8 @@ void ActorAllRange_Update(ActorAllRange* this) {
         (this->lockOnTimers[TEAM_ID_FOX] < 5) && ((gGameFrameCount % 32) == 0)) {
         this->iwork[16] = STATE360_10;
     }
+
+    SFModGame_ManeuverCooldown(this); // @mod: Star Wolf: loops and U-turns 10 s apart
 
     if ((this->iwork[16] != STATE360_0) && (this->state < STATE360_7)) {
         this->state = this->iwork[16];
@@ -2235,7 +2239,6 @@ void ActorAllRange_Update(ActorAllRange* this) {
     if (gCurrentLevel == LEVEL_TRAINING) {
         radarMark->type = 4;
     }
-    radarMark->type = SFModBoss_RadarType(this, radarMark->type); // @mod: tough fighters (difficulty)
 
     radarMark->pos.x = this->obj.pos.x;
     radarMark->pos.y = this->obj.pos.y;
@@ -2280,7 +2283,12 @@ void ActorAllRange_Update(ActorAllRange* this) {
                 this->obj.pos.x -= this->vel.x;
                 this->obj.pos.y -= this->vel.y;
                 this->obj.pos.z -= this->vel.z;
-                if ((temp_v0_27 >= 2) && (this->aiType > AI360_ENEMY)) {
+                if (SFModGame_StarWolfCrash(this)) {
+                    // @mod: Star Wolf takes the damage Fox would take from the crash instead of going down
+                    if (this->dmgType != DMG_NONE) {
+                        ActorAllRange_ApplyDamage(this);
+                    }
+                } else if ((temp_v0_27 >= 2) && (this->aiType > AI360_ENEMY)) {
                     this->timer_0BE = 2;
                     this->obj.status = OBJ_DYING;
                     this->itemDrop = DROP_NONE;
